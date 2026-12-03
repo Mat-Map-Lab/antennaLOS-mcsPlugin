@@ -26,6 +26,13 @@ Mission Planner downloads tiles when you view an area on its Flight Plan screen 
 tile is missing, the program names it and stops. Use `--srtm-dir` to point at another folder of
 `.hgt` / `.hgt.zip` files.
 
+To have this program fetch missing tiles itself, check **Download terrain data if not present in
+Mission Planner Directory** on the form (or use `--download-terrain`). Tiles come from the same
+server Mission Planner uses (`terrain.ardupilot.org`, 1 arcsec, about 7 MB each) and are saved
+into the terrain folder as `.hgt`, so Mission Planner can use them too. If that folder can't be
+written to, they go to `%LOCALAPPDATA%\AntennaLOS\srtm`, which is also searched. Tiles the server
+doesn't have are open ocean (`--allow-missing-terrain` treats them as sea level).
+
 The HTML includes terrain for the mission area plus a 3 km margin (`--pad-km`). The GCS can be
 moved anywhere inside that area.
 

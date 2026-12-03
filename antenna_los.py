@@ -23,10 +23,13 @@ Usage
 import argparse
 import base64
 import datetime
+import io
 import json
 import math
 import os
 import sys
+import urllib.error
+import urllib.request
 import webbrowser
 import zipfile
 from array import array
@@ -41,6 +44,8 @@ SPEED_UNITS = {"kt": 1852.0 / 3600.0, "m/s": 1.0, "km/h": 1.0 / 3.6, "mph": 0.44
 DIST_UNITS = ("km", "nm", "mi")
 
 SRTM_VOID = -32768
+# Same 1 arcsec tiles Mission Planner downloads. A tile that isn't there is open ocean.
+TERRAIN_URL = "https://terrain.ardupilot.org/SRTM1/{name}.hgt.zip"
 
 # Default limit on embedded terrain samples. Each sample is 2 bytes
 # (~2.7 bytes after base64), so 3.5M samples is roughly 9-10 MB of HTML.
@@ -74,7 +79,13 @@ def default_srtm_dirs():
     candidates.append(home / "Documents" / "Mission Planner" / "srtm")
     candidates.append(home / "Mission Planner" / "srtm")
     candidates.append(app_dir() / "srtm")
+    candidates.append(user_srtm_dir())
     return [p for p in candidates if p.is_dir()]
+
+
+def user_srtm_dir():
+    """This program's own tile folder, for downloads when no Mission Planner folder can be used."""
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AntennaLOS" / "srtm"
 
 
 # ============================================================
@@ -335,7 +346,72 @@ class SrtmCache:
         return self._loaded[key]
 
 
-def build_terrain_grid(cache, south, north, west, east, max_samples, allow_missing):
+def download_tile(name, log):
+    """Fetch one tile from the ArduPilot terrain server. Returns the .hgt bytes, or None
+    if the server has no such tile (open ocean)."""
+    url = TERRAIN_URL.format(name=name)
+    req = urllib.request.Request(url, headers={"User-Agent": "AntennaLOS"})
+    buf = bytearray()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                buf += chunk
+                log(f"Downloading terrain {name}: {len(buf) / 1e6:.1f}"
+                    + (f" of {total / 1e6:.1f} MB" if total else " MB"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise MissionError(f"Downloading terrain tile {name} failed (HTTP {exc.code}):\n  {url}")
+    except OSError as exc:  # no connection, proxy, timeout, certificate
+        raise MissionError(f"Could not download terrain tile {name}:\n  {url}\n  "
+                           f"{getattr(exc, 'reason', exc)}\n\nCheck the internet connection.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(buf)) as zf:
+            members = [m for m in zf.namelist() if m.lower().endswith(".hgt")]
+            raw = zf.read(members[0]) if members else b""
+    except zipfile.BadZipFile:
+        raw = b""
+    if len(raw) not in (3601 * 3601 * 2, 1201 * 1201 * 2):
+        raise MissionError(f"The download of terrain tile {name} was not a valid SRTM tile:\n  {url}")
+    return raw
+
+
+def download_missing_tiles(names, folder, log):
+    """Download tiles into folder as <name>.hgt, the way Mission Planner stores them,
+    or into this program's own folder if that one can't be written. Returns
+    (folder written to or None, names the server doesn't have)."""
+    targets = list(dict.fromkeys(([folder] if folder else []) + [user_srtm_dir()]))
+    used, unavailable = None, []
+    for name in names:
+        raw = download_tile(name, log)
+        if raw is None:
+            log(f"  {name} is not on the terrain server (open ocean)")
+            unavailable.append(name)
+            continue
+        for target in targets[targets.index(used) if used else 0:]:
+            path = target / f"{name}.hgt"
+            part = path.with_name(path.name + ".part")
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+                part.write_bytes(raw)
+                os.replace(part, path)
+            except OSError as exc:
+                log(f"  can't write to {target} ({exc.strerror or exc})")
+                continue
+            used = target
+            log(f"  saved {path}")
+            break
+        else:
+            raise MissionError(f"Could not save downloaded terrain tile {name} to:\n  "
+                               + "\n  ".join(str(t) for t in targets))
+    return used, unavailable
+
+
+def build_terrain_grid(cache, south, north, west, east, max_samples, allow_missing, download_tried=False):
     """
     Build a regular lat/lon elevation grid (row 0 = south) covering the
     requested box at the native SRTM resolution, decimated if needed to stay
@@ -357,12 +433,18 @@ def build_terrain_grid(cache, south, north, west, east, max_samples, allow_missi
 
     if missing and not allow_missing:
         folders = "\n  ".join(str(f) for f in cache.folders) or "(none found)"
+        if download_tried:
+            advice = ("These tiles are not on the ArduPilot terrain server, which means they are "
+                      "open ocean. Use --allow-missing-terrain to treat them as sea level.")
+        else:
+            advice = ("Check \"Download terrain data if not present in Mission Planner Directory\" "
+                      "on the form (or use --download-terrain) while online, or open Mission "
+                      "Planner's Flight Plan screen over this area so it downloads the terrain.\n"
+                      "(Use --allow-missing-terrain for tiles that are entirely ocean.)")
         raise MissionError(
             "Terrain tiles needed for this mission are not in the Mission Planner "
             "SRTM cache:\n  " + ", ".join(missing) + "\n\nSearched:\n  " + folders +
-            "\n\nOpen Mission Planner's Flight Plan screen over this area while online "
-            "so it downloads the terrain, or copy the .hgt files into the srtm folder.\n"
-            "(Use --allow-missing-terrain for tiles that are entirely ocean.)"
+            "\n\n" + advice
         )
 
     present = [t for t in tiles.values() if t is not None]
@@ -566,10 +648,23 @@ def generate(opts, log=print):
     srtm_dirs = [Path(opts["srtm_dir"])] if opts.get("srtm_dir") else default_srtm_dirs()
     log("Terrain folders: " + (", ".join(str(d) for d in srtm_dirs) or "(none found)"))
     cache = SrtmCache(srtm_dirs)
+    download = bool(opts.get("download"))
+    if download:
+        needed = [(la, lo) for la in range(math.floor(south), math.floor(north) + 1)
+                  for lo in range(math.floor(west), math.floor(east) + 1)]
+        missing = [tile_name(la, lo) for la, lo in needed if cache.path_for(la, lo) is None]
+        if missing:
+            # Into the terrain folder in use (Mission Planner's cache), so Mission Planner gets them too.
+            used, _ = download_missing_tiles(missing, srtm_dirs[0] if srtm_dirs else None, log)
+            if used is not None:
+                if used not in srtm_dirs:
+                    srtm_dirs.append(used)
+                cache = SrtmCache(srtm_dirs)
     terrain = build_terrain_grid(
         cache, south, north, west, east,
         opts.get("max_samples", DEFAULT_MAX_TERRAIN_SAMPLES),
         opts.get("allow_missing", False),
+        download,
     )
     log(f"  tiles: {', '.join(terrain['tiles'])}; grid {terrain['ncols']} x {terrain['nrows']} "
         f"at {terrain['step_arcsec']} arcsec")
@@ -672,6 +767,8 @@ def parse_args(argv):
     p.add_argument("--pad-km", type=float, default=3.0,
                    help="Terrain margin around the mission, km (default 3). The GCS can be moved anywhere inside it.")
     p.add_argument("--srtm-dir", help="Folder with .hgt/.hgt.zip tiles (default: Mission Planner's srtm cache)")
+    p.add_argument("--download-terrain", action="store_true",
+                   help="Download missing SRTM tiles from terrain.ardupilot.org into the terrain folder")
     p.add_argument("--max-terrain-samples", type=int, default=DEFAULT_MAX_TERRAIN_SAMPLES,
                    help=f"Terrain sample limit for the HTML (default {DEFAULT_MAX_TERRAIN_SAMPLES:,})")
     p.add_argument("--allow-missing-terrain", action="store_true",
@@ -697,6 +794,7 @@ def opts_from_args(a):
         "exaggeration": a.exaggeration,
         "pad_km": a.pad_km,
         "srtm_dir": a.srtm_dir,
+        "download": a.download_terrain,
         "max_samples": a.max_terrain_samples,
         "allow_missing": a.allow_missing_terrain,
     }
@@ -733,6 +831,7 @@ def run_gui(initial):
         "alt_units": tk.StringVar(value=initial["alt_units"]),
         "pad_km": tk.StringVar(value=str(initial["pad_km"])),
         "srtm_dir": tk.StringVar(value=srtm_default),
+        "download": tk.BooleanVar(value=bool(initial.get("download"))),
         "open": tk.BooleanVar(value=True),
     }
 
@@ -789,6 +888,9 @@ def run_gui(initial):
             hint="area the GCS can be moved within")
     add_row("Terrain folder", ttk.Entry(frm, textvariable=v["srtm_dir"], width=52),
             ttk.Button(frm, text="Browse...", command=pick_srtm))
+    ttk.Checkbutton(frm, text="Download terrain data if not present in Mission Planner Directory",
+                    variable=v["download"]).grid(row=row, column=1, columnspan=2, sticky="w", pady=(0, 3))
+    row += 1
     add_row("Output HTML", ttk.Entry(frm, textvariable=v["output"], width=52),
             ttk.Button(frm, text="Browse...", command=pick_output))
     ttk.Checkbutton(frm, text="Open in browser when done", variable=v["open"]).grid(
@@ -830,6 +932,7 @@ def run_gui(initial):
                 "alt_units": v["alt_units"].get(),
                 "pad_km": number("pad_km", "Terrain margin"),
                 "srtm_dir": v["srtm_dir"].get().strip() or None,
+                "download": v["download"].get(),
             })
             if (opts["gcs_lat"] is None) != (opts["gcs_lon"] is None):
                 raise MissionError("Enter both GCS latitude and longitude, or leave both blank.")
@@ -883,8 +986,18 @@ def main(argv=None):
         run_gui(opts)
         return 0
 
+    progress = [False]
+
+    def console_log(msg):
+        # Download progress rewrites one line; anything else starts a new one.
+        if msg.startswith("Downloading "):
+            print("\r" + msg.ljust(60), end="", flush=True)
+        else:
+            print(("\n" if progress[0] else "") + msg)
+        progress[0] = msg.startswith("Downloading ")
+
     try:
-        out = generate(opts)
+        out = generate(opts, log=console_log)
     except MissionError as exc:
         print(f"\nERROR: {exc}", file=sys.stderr)
         return 1
