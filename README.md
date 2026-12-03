@@ -1,0 +1,69 @@
+# Antenna LOS
+
+Plots an ArduPlane / Mission Planner `.waypoints` mission over terrain and shows where the
+GCS antenna loses line of sight to the aircraft. The output is one self-contained `.html` file
+that opens offline in any browser.
+
+## Running it
+
+**On a machine without Python:** copy `dist\AntennaLOS.exe` over and double-click it. A form asks
+for the mission file, GCS position, antenna height and cruise speed.
+
+**With Python 3.9+** (standard library only, no pip installs):
+
+```
+python antenna_los.py                         (opens the form)
+python antenna_los.py mission.waypoints --speed 55 --speed-units kt --gcs-agl 15 --gcs-agl-units ft
+python antenna_los.py --help                  (all options)
+```
+
+The HTML is written next to the mission as `<mission>_LOS.html` and opened in the default browser.
+
+## Terrain data
+
+Terrain comes from Mission Planner's SRTM cache (`C:\ProgramData\Mission Planner\srtm\*.hgt`).
+Mission Planner downloads tiles when you view an area on its Flight Plan screen while online. If a
+tile is missing, the program names it and stops. Use `--srtm-dir` to point at another folder of
+`.hgt` / `.hgt.zip` files.
+
+The HTML includes terrain for the mission area plus a 3 km margin (`--pad-km`). The GCS can be
+moved anywhere inside that area.
+
+## In the HTML
+
+You can change these in the HTML without re-running the program. Settings are remembered per file
+in that browser.
+
+- GCS latitude/longitude (typed, or **Pick on terrain** and click the 3D view) and antenna height AGL
+- Cruise speed (and whether to apply the mission's DO_CHANGE_SPEED commands)
+- Obstruction criterion: geometric LOS, 2.4 GHz / 60% F1, 900 MHz / 30% F1, or custom Fresnel;
+  Earth curvature with k-factor
+- Terrain vertical exaggeration, units, LOS line display
+- **Terrain follow enabled**: legs between two terrain-frame waypoints follow the ground contour
+  instead of a straight line (for aircraft with terrain following on)
+- **Dark mode** button at the top of the sidebar (remembered for all files in that browser)
+
+Outputs: track colored by LOS status, the obstruction intervals with time behind terrain, a
+clearance-vs-time chart, a terrain profile along any GCS-to-aircraft line (click the track, a
+waypoint or a table row), and a waypoint table.
+
+## Assumptions
+
+- Straight legs at constant ground speed; no wind, turns, loiter circles or climb-rate limits.
+- Mission altitudes follow their frame: absolute, relative to home, or above terrain at the
+  waypoint. Every leg is a straight line between waypoints, unless Terrain follow enabled is checked.
+- DO_JUMP is not unrolled. RTL is drawn at the previous waypoint's altitude.
+- SRTM is bare-earth terrain only (~30 m): no buildings or trees.
+
+## Rebuilding the exe
+
+Run `build_exe.bat` on an internet-connected machine. It installs PyInstaller and writes
+`dist\AntennaLOS.exe`.
+
+## Files
+
+- `antenna_los.py`: mission parsing, terrain loading, HTML generation
+- `los_template.html`: page layout and in-browser LOS calculation
+- `icons/antenna_los.ico`: program icon (redraw with `icons/make_icon.py`)
+- `vendor/plotly.min.js`: plotting library embedded in each HTML (offline)
+- `samples/sample_mission.waypoints`: example mission (needs tile N29W103)

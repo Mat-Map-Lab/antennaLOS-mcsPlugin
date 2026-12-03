@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --text: #1d2330; --muted: #5d6576; --line: #d9dde4;
+    --accent: #1f6feb; --clear: #1a9e4b; --fresnel: #e08a00; --blocked: #d42a2a;
+    --input: #ffffff; --btn: #f7f8fa; --btnhover: #eef1f5; --th: #eef0f4; --rowhover: #f1f5fd; --rowsel: #e3ecfd;
+    --oktext: #1a9e4b; --badtext: #d42a2a;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #12161d; --panel: #1b212b; --text: #e4e8ef; --muted: #9aa5b5; --line: #343e4c;
+    --input: #141922; --btn: #262e3a; --btnhover: #313b4a; --th: #262e3a; --rowhover: #232c39; --rowsel: #243a5c;
+    --oktext: #3fc674; --badtext: #ff7b72;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.4 system-ui, "Segoe UI", Roboto, Arial, sans-serif; color: var(--text); background: var(--bg);
+         display: flex; }
+  aside { width: 310px; flex: 0 0 310px; height: 100vh; overflow-y: auto; background: var(--panel);
+          border-right: 1px solid var(--line); padding: 14px 14px 30px; }
+  main { flex: 1; height: 100vh; overflow-y: auto; padding: 14px 18px 40px; min-width: 0; }
+  h1 { font-size: 18px; margin: 0 0 2px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 6px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  label.f { display: block; margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+  input[type=number], input[type=text], select { width: 100%; padding: 5px 6px; border: 1px solid var(--line);
+         border-radius: 4px; font: inherit; background: var(--input); color: var(--text); }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row > * { flex: 1; min-width: 0; }
+  .row > select.u { flex: 0 0 72px; }
+  .chk { display: flex; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; }
+  .chk input { margin: 0; }
+  button { font: inherit; padding: 5px 10px; border: 1px solid var(--line); background: var(--btn); border-radius: 4px;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: var(--btnhover); }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .info { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .err { color: var(--badtext); font-weight: 600; }
+  input[type=range] { width: 100%; }
+  #plot3d { height: 68vh; min-height: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  .chart { height: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  .card .k { font-size: 12px; color: var(--muted); }
+  .card .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card.bad .v { color: var(--badtext); }
+  .card.ok .v { color: var(--oktext); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+          font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { background: var(--th); font-weight: 600; position: sticky; top: 0; }
+  td.l, th.l { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--rowhover); }
+  tbody tr.sel { background: var(--rowsel); }
+  .tablewrap { max-height: 420px; overflow: auto; border-radius: 6px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; }
+  .pill.s0 { background: var(--clear); } .pill.s1 { background: var(--fresnel); } .pill.s2 { background: var(--blocked); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .legend i { display: inline-block; width: 18px; height: 4px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  ul.notes { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  #groundBanner { display: none; background: #b3141b; color: #fff; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+  #groundBanner .head { font-weight: 700; font-size: 15px; }
+  #groundBanner ul { margin: 6px 0 0; padding-left: 20px; }
+  #groundBanner li { cursor: pointer; margin: 2px 0; }
+  #groundBanner li:hover { text-decoration: underline; }
+  td.neg { color: var(--badtext); font-weight: 700; }
+  #pickHint { display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+              background: var(--accent); color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 13px; }
+  .plotwrap { position: relative; }
+  h1 { overflow-wrap: anywhere; }
+  #themeBtn { display: block; margin: 0 0 8px auto; font-size: 12px; padding: 3px 8px; }
+  @media (max-width: 860px) {
+    body { display: block; }
+    aside, main { width: auto; height: auto; overflow: visible; border-right: 0; }
+  }
+</style>
+<script>
+// Set the theme before anything is drawn so a dark page does not flash white.
+try { if (localStorage.getItem('antennaLOS:theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) { /* storage unavailable */ }
+</script>
+<script>/*__PLOTLY_JS__*/</script>
+</head>
+<body>
+<aside>
+  <button id="themeBtn" type="button">Dark mode</button>
+  <h1 id="title">Antenna LOS</h1>
+  <div class="sub" id="subtitle"></div>
+
+  <h3>GCS antenna</h3>
+  <div class="row">
+    <div><label class="f" for="gcsLat">Latitude</label><input id="gcsLat" type="number" step="0.00001"></div>
+    <div><label class="f" for="gcsLon">Longitude</label><input id="gcsLon" type="number" step="0.00001"></div>
+  </div>
+  <label class="f" for="gcsAgl">Antenna height above ground</label>
+  <div class="row"><input id="gcsAgl" type="number" step="1" min="0"><select class="u" id="gcsAglU"></select></div>
+  <div class="row" style="margin-top:8px">
+    <button id="pickBtn" title="Click on the terrain in the 3D view to move the GCS">Pick on terrain</button>
+    <button id="homeBtn" title="Move the GCS back to the mission home location">Reset to home</button>
+  </div>
+  <div class="info" id="gcsInfo"></div>
+
+  <h3>Aircraft</h3>
+  <label class="f" for="speed">Cruise speed (ground speed, no wind)</label>
+  <div class="row"><input id="speed" type="number" step="1" min="1"><select class="u" id="speedU"></select></div>
+  <label class="chk" id="missionSpeedRow"><input type="checkbox" id="missionSpeed"> Use DO_CHANGE_SPEED from mission</label>
+
+  <h3>Obstruction criterion</h3>
+  <select id="crit">
+    <option value="geo">Geometric line of sight</option>
+    <option value="f2400">2.4 GHz, 60% first Fresnel zone</option>
+    <option value="f900">900 MHz, 30% first Fresnel zone</option>
+    <option value="custom">Custom Fresnel zone</option>
+  </select>
+  <div class="row" id="customRow">
+    <div><label class="f" for="mhz">Frequency (MHz)</label><input id="mhz" type="number" step="1" min="1"></div>
+    <div><label class="f" for="pct">Clearance (% of F1)</label><input id="pct" type="number" step="5" min="0" max="100"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="curv"> Earth curvature, k =</label>
+  <input id="kf" type="number" step="0.01" min="0.5" style="width:90px;margin-left:22px">
+
+  <h3>Display</h3>
+  <label class="f" for="exag">Terrain vertical exaggeration: <b id="exagVal"></b></label>
+  <div class="row"><input id="exag" type="range" min="1" max="10" step="0.5"><input id="exagNum" type="number" step="0.5" min="0.5" max="10" style="flex:0 0 70px"></div>
+  <div class="row">
+    <div><label class="f" for="cscale">Terrain colors</label><select id="cscale">
+      <option value="hypso">Hypsometric (green / brown)</option>
+      <option value="desert">Desert (tan / teal)</option>
+      <option value="grey">Grey relief</option>
+    </select></div>
+    <div><label class="f" for="opac">Terrain opacity</label><input id="opac" type="range" min="0.3" max="1" step="0.05"></div>
+  </div>
+  <div class="info" id="opacHint">Below 100% opacity you can see the track behind hills, but the browser may draw far terrain over near terrain.</div>
+  <label class="chk"><input type="checkbox" id="contours"> Elevation contour lines</label>
+  <div class="row">
+    <div><label class="f" for="altU">Altitude units</label><select id="altU"></select></div>
+    <div><label class="f" for="distU">Distance units</label><select id="distU"></select></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="showWpRays"> LOS lines to each waypoint</label>
+  <label class="chk"><input type="checkbox" id="showTrackRays"> LOS lines along track, every</label>
+  <div class="row" style="margin-left:22px"><input id="trackRaySp" type="number" step="50" min="10"><span style="flex:0 0 40px">m</span></div>
+  <label class="chk"><input type="checkbox" id="showDrops"> Drop lines from waypoints to ground</label>
+  <label class="chk"><input type="checkbox" id="showLabels"> Waypoint labels</label>
+  <label class="chk"><input type="checkbox" id="terrainFollow"> Terrain follow enabled</label>
+  <div class="info" id="terrainFollowHint" style="margin-left:22px"></div>
+
+  <div style="margin-top:18px"><button id="resetAll">Reset all settings</button></div>
+  <div class="info" style="margin-top:14px" id="genInfo"></div>
+</aside>
+
+<main>
+  <div id="groundBanner" role="alert"></div>
+  <div class="plotwrap">
+    <div id="pickHint">Click on the terrain to place the GCS antenna (Esc to cancel)</div>
+    <div id="plot3d"></div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--clear)"></i>Clear</span>
+    <span><i style="background:var(--fresnel)"></i>Line of sight clear, Fresnel zone obstructed</span>
+    <span><i style="background:var(--blocked)"></i>Terrain blocks line of sight</span>
+    <span><i style="background:#ffd400; height:6px"></i>Selected LOS line (profile below)</span>
+    <span>Click the track, a waypoint, or a table row to show its LOS profile.</span>
+  </div>
+
+  <div class="cards" id="cards"></div>
+
+  <h2>Obstruction intervals</h2>
+  <div class="tablewrap"><table id="intervals"></table></div>
+
+  <h2>Clearance along the track</h2>
+  <div class="chart" id="margin"></div>
+
+  <h2>LOS profile <span class="sub" id="rayTitle"></span></h2>
+  <div class="chart" id="ray"></div>
+
+  <h2>Waypoints</h2>
+  <div class="tablewrap"><table id="wps"></table></div>
+
+  <h2>Notes and assumptions</h2>
+  <ul class="notes" id="notes"></ul>
+</main>
+
+<script type="application/json" id="los-data">/*__DATA_JSON__*/</script>
+<script>
+(function () {
+'use strict';
+
+// ------------------------------------------------------------------
+// Data and constants
+// ------------------------------------------------------------------
+const D = JSON.parse(document.getElementById('los-data').textContent);
+const R_EARTH = 6371008.8;
+const C_LIGHT = 299792458;
+const COLORS = ['#1a9e4b', '#e08a00', '#d42a2a'];
+// Chart colors that depend on the page theme (the rest of the page uses CSS variables).
+const PALETTES = {
+  light: { paper: '#ffffff', font: '#444444', wall: '#E5ECF6', wallGrid: '#ffffff', grid: '#eeeeee', zero: '#444444', wpLine: '#c3c8d2',
+    wpText: '#5d6576', blue: '#1f6feb', drop: '#555', terrain: '#8b6e4e', terrainFill: 'rgba(139,110,78,0.35)', mark: '#000',
+    modebar: 'rgba(68,68,68,0.4)', modebarOn: 'rgba(68,68,68,0.9)', obs: 'rgba(212,42,42,0.15)', red: '#d42a2a' },
+  dark: { paper: '#1b212b', font: '#c5cedb', wall: '#2a3341', wallGrid: '#465266', grid: '#313b4a', zero: '#5b6778', wpLine: '#465266',
+    wpText: '#9aa5b5', blue: '#58a6ff', drop: '#9aa3b2', terrain: '#c19a6b', terrainFill: 'rgba(193,154,107,0.30)', mark: '#ffffff',
+    modebar: 'rgba(197,206,219,0.5)', modebarOn: '#ffffff', obs: 'rgba(255,90,80,0.20)', red: '#ff5a50' },
+};
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+const pal = () => PALETTES[isDark() ? 'dark' : 'light'];
+// Layout settings shared by every chart.
+function themeLayout() {
+  const c = pal();
+  return { paper_bgcolor: c.paper, plot_bgcolor: c.paper, font: { color: c.font },
+    modebar: { bgcolor: 'rgba(0,0,0,0)', color: c.modebar, activecolor: c.modebarOn } };
+}
+const themeAxis = () => ({ gridcolor: pal().grid, zerolinecolor: pal().zero });
+const STATUS_TEXT = ['Clear', 'Fresnel obstructed', 'Terrain blocked'];
+const ALT_U = { ft: 0.3048, m: 1 };
+const DIST_U = { km: 1000, nm: 1852, mi: 1609.344 };
+const SPD_U = { kt: 1852 / 3600, 'm/s': 1, 'km/h': 1 / 3.6, mph: 0.44704 };
+const CRIT = {
+  geo: { fresnel: false },
+  f2400: { fresnel: true, mhz: 2400, pct: 60 },
+  f900: { fresnel: true, mhz: 900, pct: 30 },
+  custom: { fresnel: true },
+};
+const COLORSCALES = {
+  // CARTO "Earth" - the scale Colin's Python/Plotly output used.
+  desert: [[0, 'rgb(161,105,40)'], [1 / 6, 'rgb(189,146,90)'], [2 / 6, 'rgb(214,189,141)'], [3 / 6, 'rgb(237,234,194)'],
+           [4 / 6, 'rgb(181,200,184)'], [5 / 6, 'rgb(121,167,172)'], [1, 'rgb(40,135,161)']],
+  hypso: [[0, 'rgb(94,140,74)'], [0.2, 'rgb(160,186,102)'], [0.4, 'rgb(226,214,145)'], [0.6, 'rgb(196,150,94)'],
+          [0.8, 'rgb(150,104,72)'], [1, 'rgb(245,243,240)']],
+  grey: [[0, 'rgb(70,70,70)'], [1, 'rgb(235,235,235)']],
+};
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------
+// Local flat projection centred on mission home (meters east / north)
+// ------------------------------------------------------------------
+const O = { lat: D.home.lat, lon: D.home.lon };
+const M_LAT = Math.PI / 180 * R_EARTH;
+const M_LON = M_LAT * Math.cos(O.lat * Math.PI / 180);
+const toX = (lon) => (lon - O.lon) * M_LON;
+const toY = (lat) => (lat - O.lat) * M_LAT;
+const toLon = (x) => O.lon + x / M_LON;
+const toLat = (y) => O.lat + y / M_LAT;
+
+// ------------------------------------------------------------------
+// Terrain grid
+// ------------------------------------------------------------------
+const T = (function () {
+  const t = D.terrain;
+  const bin = atob(t.b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const z = new Int16Array(bytes.buffer);
+  delete t.b64;
+  let zmin = Infinity, zmax = -Infinity;
+  for (let i = 0; i < z.length; i++) { if (z[i] < zmin) zmin = z[i]; if (z[i] > zmax) zmax = z[i]; }
+  return {
+    z, nr: t.nrows, nc: t.ncols,
+    x0: toX(t.lon0), y0: toY(t.lat0), dx: t.dlon * M_LON, dy: t.dlat * M_LAT,
+    lat0: t.lat0, lon0: t.lon0, lat1: t.lat0 + (t.nrows - 1) * t.dlat, lon1: t.lon0 + (t.ncols - 1) * t.dlon,
+    zmin, zmax,
+  };
+})();
+T.x1 = T.x0 + (T.nc - 1) * T.dx;
+T.y1 = T.y0 + (T.nr - 1) * T.dy;
+const RAY_STEP = Math.min(T.dx, T.dy);
+
+function elev(x, y) {
+  const fx = (x - T.x0) / T.dx, fy = (y - T.y0) / T.dy;
+  if (!(fx >= 0 && fy >= 0 && fx <= T.nc - 1 && fy <= T.nr - 1)) return NaN;
+  let j = Math.floor(fx), i = Math.floor(fy);
+  if (j > T.nc - 2) j = T.nc - 2;
+  if (i > T.nr - 2) i = T.nr - 2;
+  const u = fx - j, v = fy - i, k = i * T.nc + j, z = T.z, nc = T.nc;
+  return (z[k] * (1 - u) + z[k + 1] * u) * (1 - v) + (z[k + nc] * (1 - u) + z[k + nc + 1] * u) * v;
+}
+
+// ------------------------------------------------------------------
+// Flight track (independent of GCS / criterion)
+// ------------------------------------------------------------------
+const NAV = [];  // path points: home first, then mission nav items
+(function buildNav() {
+  const hx = toX(D.home.lon), hy = toY(D.home.lat);
+  NAV.push({ name: 'Home', seq: 0, cmdName: 'HOME', frameLabel: 'Absolute (MSL)', lat: D.home.lat, lon: D.home.lon,
+             x: hx, y: hy, altMode: 'msl', alt: D.home.alt, speed: null });
+  for (const n of D.nav) {
+    NAV.push(Object.assign({}, n, { name: 'WP ' + n.seq, x: toX(n.lon), y: toY(n.lat) }));
+  }
+  for (const n of NAV) {
+    n.ground = elev(n.x, n.y);
+    n.msl = n.altMode === 'agl' ? n.ground + n.alt : n.alt;
+  }
+  // The aircraft starts on the ground at home (the file's home altitude can
+  // differ slightly from SRTM).
+  if (isFinite(NAV[0].ground)) NAV[0].msl = NAV[0].ground;
+})();
+
+const TRACK = (function buildTrack() {
+  let total = 0;
+  for (let k = 1; k < NAV.length; k++) total += Math.hypot(NAV[k].x - NAV[k - 1].x, NAV[k].y - NAV[k - 1].y);
+  const step = Math.max(RAY_STEP, total / 4000, 1);
+  // zs: straight legs between waypoints. zf: legs between two terrain-frame
+  // waypoints follow the terrain contour (aircraft with terrain following on).
+  const xs = [], ys = [], zs = [], zf = [], ss = [], seg = [], spd = [];
+  xs.push(NAV[0].x); ys.push(NAV[0].y); zs.push(NAV[0].msl); zf.push(NAV[0].msl); ss.push(0); seg.push(0); spd.push(0);
+  let followLegs = 0;
+  NAV[0].idx = 0;
+  let s = 0;
+  for (let k = 1; k < NAV.length; k++) {
+    const A = NAV[k - 1], B = NAV[k];
+    const L = Math.hypot(B.x - A.x, B.y - A.y);
+    const ns = Math.max(1, Math.ceil(L / step));
+    const follow = A.altMode === 'agl' && B.altMode === 'agl';
+    if (follow && L > 1) followLegs++;
+    for (let m = 1; m <= ns; m++) {
+      const u = m / ns, x = A.x + (B.x - A.x) * u, y = A.y + (B.y - A.y) * u;
+      const z = A.msl + (B.msl - A.msl) * u;
+      s += L / ns;
+      xs.push(x); ys.push(y); zs.push(z); ss.push(s); seg.push(k); spd.push(B.speed || 0);
+      zf.push(follow ? elev(x, y) + A.alt + (B.alt - A.alt) * u : z);
+    }
+    B.idx = xs.length - 1;
+  }
+  const n = xs.length;
+  const ground = new Float64Array(n);
+  for (let i = 0; i < n; i++) ground[i] = elev(xs[i], ys[i]);
+  return { n, x: xs, y: ys, z: zs, zStraight: zs, zFollow: zf, followLegs, s: ss, seg, spd, ground, total, t: new Float64Array(n) };
+})();
+const HAS_MISSION_SPEED = TRACK.spd.some((v) => v > 0);
+
+// Stretches of track at or below terrain. The start on the ground at home and
+// LAND points are expected ground contact and are skipped.
+let GROUND_HITS = [];
+function findGroundHits() {
+  const skip = new Set([0]);
+  NAV.forEach((p) => { if (p.cmd === 21 || p.cmd === 85) skip.add(p.idx); });
+  const below = (i) => !skip.has(i) && TRACK.z[i] - TRACK.ground[i] <= 0;
+  const out = [];
+  let i = 0;
+  while (i < TRACK.n) {
+    if (!below(i)) { i++; continue; }
+    let j = i, deep = i;
+    while (j + 1 < TRACK.n && below(j + 1)) j++;
+    for (let k = i; k <= j; k++) if (TRACK.z[k] - TRACK.ground[k] < TRACK.z[deep] - TRACK.ground[deep]) deep = k;
+    const prev = out[out.length - 1];
+    const depth = TRACK.ground[deep] - TRACK.z[deep];
+    if (prev && TRACK.s[i] - TRACK.s[prev.i1] <= 200) {
+      // Merge with the previous stretch when the track only pops above a crest briefly.
+      prev.i1 = j;
+      if (depth > prev.depth) { prev.deep = deep; prev.depth = depth; }
+    } else {
+      out.push({ i0: i, i1: j, deep, depth });
+    }
+    i = j + 1;
+  }
+  return out;
+}
+// Switches the track between straight and terrain-following legs.
+function applyTrackMode() {
+  TRACK.z = S.terrainFollow ? TRACK.zFollow : TRACK.zStraight;
+  GROUND_HITS = findGroundHits();
+}
+
+// ------------------------------------------------------------------
+// Settings (persisted per generated file in localStorage)
+// ------------------------------------------------------------------
+const DEF = D.defaults;
+const MAX_EXAG = 10;
+const FACTORY = {
+  gcsLat: DEF.gcsLat, gcsLon: DEF.gcsLon, gcsAgl: DEF.gcsAglM, speed: DEF.speedMs,
+  altU: DEF.altUnits, distU: DEF.distUnits, spdU: DEF.speedUnits, aglU: DEF.altUnits,
+  exag: Math.min(MAX_EXAG, DEF.exaggeration || 3), crit: DEF.criterion || 'geo', mhz: 2400, pct: 60,
+  curv: true, kf: 1.3333, useMissionSpeed: HAS_MISSION_SPEED,
+  showWpRays: true, showTrackRays: true, trackRaySp: 300, showDrops: true, showLabels: true, terrainFollow: false,
+  cscale: 'hypso', opac: 1, contours: true,
+};
+const STORE_KEY = 'antennaLOS:' + D.meta.id;
+let S = Object.assign({}, FACTORY);
+try { const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (saved) Object.assign(S, saved); } catch (e) { /* storage unavailable */ }
+S.exag = Math.min(MAX_EXAG, S.exag);
+applyTrackMode();
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+
+// ------------------------------------------------------------------
+// Unit formatting
+// ------------------------------------------------------------------
+const fAlt = (m, d = 0) => (m / ALT_U[S.altU]).toFixed(d);
+const fDist = (m, d = 2) => (m / DIST_U[S.distU]).toFixed(d);
+function fTime(sec) {
+  if (!isFinite(sec)) return '-';
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+function fDur(sec) {
+  if (sec < 60) return Math.round(sec) + ' s';
+  return fTime(sec);
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ------------------------------------------------------------------
+// LOS core
+// ------------------------------------------------------------------
+function critParams() {
+  const c = CRIT[S.crit] || CRIT.geo;
+  const mhz = S.crit === 'custom' ? S.mhz : c.mhz;
+  const pct = S.crit === 'custom' ? S.pct : c.pct;
+  return {
+    fresnel: c.fresnel && mhz > 0,
+    lambda: c.fresnel ? C_LIGHT / (mhz * 1e6) : 0,
+    frac: c.fresnel ? pct / 100 : 0,
+    curv: S.curv,
+    kR: R_EARTH * (S.kf > 0 ? S.kf : 1.3333),
+  };
+}
+
+// Clearance check along the straight line GCS -> aircraft.
+// Returns minimum geometric clearance and minimum clearance against the
+// selected criterion (both in meters; negative = obstructed).
+function rayCheck(G, ax, ay, az, P) {
+  const dx = ax - G.x, dy = ay - G.y, dz = az - G.z;
+  const d = Math.hypot(dx, dy);
+  if (d < 1) return { geo: Infinity, crit: Infinity, d };
+  const n = Math.max(2, Math.ceil(d / RAY_STEP));
+  let geo = Infinity, crit = Infinity, worst = 0;
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const h = elev(G.x + dx * t, G.y + dy * t);
+    if (h !== h) continue;  // NaN: outside terrain data
+    const d1 = d * t, d2 = d - d1;
+    const bulge = P.curv ? d1 * d2 / (2 * P.kR) : 0;
+    const g = G.z + dz * t - h - bulge;
+    const c = P.fresnel ? g - P.frac * Math.sqrt(P.lambda * d1 * d2 / d) : g;
+    if (g < geo) geo = g;
+    if (c < crit) { crit = c; worst = t; }
+  }
+  return { geo, crit, d, worst };
+}
+const statusOf = (r) => (r.geo < 0 ? 2 : r.crit < 0 ? 1 : 0);
+
+// ------------------------------------------------------------------
+// Analysis state
+// ------------------------------------------------------------------
+let G = null;       // GCS {x, y, ground, z}
+let A = null;       // results
+let selected = null;  // {kind:'track'|'nav', i}
+
+function gcsPos() {
+  const x = toX(S.gcsLon), y = toY(S.gcsLat);
+  const ground = elev(x, y);
+  if (!isFinite(ground)) return null;
+  return { x, y, ground, z: ground + S.gcsAgl };
+}
+
+function computeTimes() {
+  const t = TRACK.t;
+  t[0] = 0;
+  for (let i = 1; i < TRACK.n; i++) {
+    const v = S.useMissionSpeed && TRACK.spd[i] > 0 ? TRACK.spd[i] : S.speed;
+    t[i] = t[i - 1] + (TRACK.s[i] - TRACK.s[i - 1]) / Math.max(v, 0.1);
+  }
+}
+
+function analyze() {
+  computeTimes();
+  G = gcsPos();
+  if (!G) { A = null; return; }
+  const P = critParams();
+  const n = TRACK.n;
+  const geo = new Float64Array(n), crit = new Float64Array(n), st = new Uint8Array(n), rng = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = rayCheck(G, TRACK.x[i], TRACK.y[i], TRACK.z[i], P);
+    geo[i] = r.geo; crit[i] = r.crit; st[i] = statusOf(r); rng[i] = r.d;
+  }
+  const t = TRACK.t;
+  const bound = (i) => (i <= 0 ? t[0] : i >= n ? t[n - 1] : (t[i - 1] + t[i]) / 2);
+  function runs(pred) {
+    const out = [];
+    let i = 0;
+    while (i < n) {
+      if (!pred(i)) { i++; continue; }
+      let j = i;
+      while (j + 1 < n && pred(j + 1)) j++;
+      const t0 = bound(i), t1 = bound(j + 1);
+      let w = i;
+      for (let k = i; k <= j; k++) if (crit[k] < crit[w]) w = k;
+      out.push({ i0: i, i1: j, t0, t1, dur: t1 - t0, worst: w });
+      i = j + 1;
+    }
+    return out;
+  }
+  const obs = runs((i) => st[i] > 0);
+  const geoBlocked = runs((i) => st[i] === 2);
+  const navRes = NAV.map((p) => {
+    const r = rayCheck(G, p.x, p.y, p.msl, P);
+    return Object.assign(r, { st: statusOf(r) });
+  });
+  A = {
+    P, geo, crit, st, rng, obs, navRes,
+    totalTime: t[n - 1],
+    obsTime: obs.reduce((a, r) => a + r.dur, 0),
+    geoTime: geoBlocked.reduce((a, r) => a + r.dur, 0),
+    longest: obs.reduce((a, r) => Math.max(a, r.dur), 0),
+    maxRange: rng.reduce((a, v) => Math.max(a, v), 0),
+  };
+}
+
+function segLabel(i) {
+  const k = TRACK.seg[i];
+  if (k === 0) return 'Home';
+  return NAV[k - 1].name + ' → ' + NAV[k].name;
+}
+
+// ------------------------------------------------------------------
+// 3D view
+// ------------------------------------------------------------------
+let surfCache = null;
+function niceStep(range, count) {
+  const raw = range / count, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const m = raw / p;
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
+}
+
+function surfaceTrace() {
+  const key = [S.altU, S.distU, S.cscale, S.opac, S.contours].join('|');
+  if (surfCache && surfCache.key === key) return surfCache.trace;
+  const f = Math.max(1, Math.ceil(Math.max(T.nr, T.nc) / 280));
+  const du = DIST_U[S.distU], au = ALT_U[S.altU];
+  const xs = [], ys = [], zs = [];
+  for (let j = 0; j < T.nc; j += f) xs.push((T.x0 + j * T.dx) / du);
+  if ((T.nc - 1) % f) xs.push(T.x1 / du);
+  const cols = []; for (let j = 0; j < T.nc; j += f) cols.push(j); if ((T.nc - 1) % f) cols.push(T.nc - 1);
+  const rows = []; for (let i = 0; i < T.nr; i += f) rows.push(i); if ((T.nr - 1) % f) rows.push(T.nr - 1);
+  for (const i of rows) {
+    ys.push((T.y0 + i * T.dy) / du);
+    const row = new Array(cols.length);
+    for (let c = 0; c < cols.length; c++) row[c] = T.z[i * T.nc + cols[c]] / au;
+    zs.push(row);
+  }
+  const zlo = T.zmin / au, zhi = T.zmax / au, cstep = niceStep(Math.max(1, zhi - zlo), 12);
+  const trace = {
+    type: 'surface', x: xs, y: ys, z: zs, colorscale: COLORSCALES[S.cscale] || COLORSCALES.hypso,
+    cmin: zlo, cmax: zhi, opacity: S.opac, showscale: false, name: 'Terrain',
+    hovertemplate: 'Terrain %{z:.0f} ' + S.altU + '<extra></extra>',
+    // Light from high in the north-west (map hillshade convention) so the
+    // shading reads the same from any viewing angle.
+    lighting: { ambient: 0.6, diffuse: 0.75, specular: 0.04, roughness: 0.85, fresnel: 0.05 },
+    lightposition: { x: -60000, y: 60000, z: 100000 },
+    contours: {
+      x: { highlight: false }, y: { highlight: false },
+      z: { highlight: false, show: S.contours, start: Math.ceil(zlo / cstep) * cstep, end: zhi, size: cstep,
+           color: 'rgba(60,45,30,0.45)', width: 1 },
+    },
+  };
+  surfCache = { key, trace };
+  return trace;
+}
+
+function zRange() {
+  let top = T.zmax;
+  for (const z of TRACK.z) if (z > top) top = z;
+  if (G && G.z > top) top = G.z;
+  const pad = (top - T.zmin) * 0.04 + 5;
+  return [T.zmin - pad, top + pad];
+}
+
+function aspect() {
+  const W = T.x1 - T.x0, H = T.y1 - T.y0, zr = zRange();
+  const base = Math.max(W, H);
+  return { x: W / base, y: H / base, z: Math.max(0.01, (zr[1] - zr[0]) / base * S.exag) };
+}
+
+function pushLine(arr, a, b) { arr.x.push(a[0], b[0], null); arr.y.push(a[1], b[1], null); arr.z.push(a[2], b[2], null); }
+
+function build3dTraces() {
+  const du = DIST_U[S.distU], au = ALT_U[S.altU];
+  const traces = [surfaceTrace()];
+  const P = (x, y, z) => [x / du, y / du, z / au];
+
+  // Track coloured by status (one trace per status, gaps between runs).
+  const tr = [0, 1, 2].map(() => ({ x: [], y: [], z: [], cd: [], text: [] }));
+  const n = TRACK.n;
+  const hover = (i) => {
+    const r = A ? 'Range ' + fDist(A.rng[i]) + ' ' + S.distU + '<br>LOS margin ' + fAlt(A.crit[i]) + ' ' + S.altU + '<br>' : '';
+    return '<b>' + esc(segLabel(i)) + '</b><br>T+' + fTime(TRACK.t[i]) + '<br>Alt ' + fAlt(TRACK.z[i]) + ' ' + S.altU +
+      ' MSL / ' + fAlt(TRACK.z[i] - TRACK.ground[i]) + ' AGL<br>' + r + (A ? STATUS_TEXT[A.st[i]] : '');
+  };
+  let i = 0;
+  while (i < n) {
+    const s = A ? A.st[i] : 0;
+    let j = i;
+    while (j + 1 < n && (A ? A.st[j + 1] : 0) === s) j++;
+    const T3 = tr[s];
+    const start = Math.max(0, i - 1);  // overlap one sample so runs join
+    for (let k = start; k <= j; k++) {
+      const p = P(TRACK.x[k], TRACK.y[k], TRACK.z[k]);
+      T3.x.push(p[0]); T3.y.push(p[1]); T3.z.push(p[2]); T3.cd.push(k); T3.text.push(hover(k));
+    }
+    T3.x.push(null); T3.y.push(null); T3.z.push(null); T3.cd.push(null); T3.text.push('');
+    i = j + 1;
+  }
+  ['Track - clear', 'Track - Fresnel obstructed', 'Track - terrain blocked'].forEach((name, s) => {
+    traces.push({
+      type: 'scatter3d', mode: 'lines', name, x: tr[s].x, y: tr[s].y, z: tr[s].z, customdata: tr[s].cd,
+      text: tr[s].text, hovertemplate: '%{text}<extra></extra>', connectgaps: false,
+      line: { color: COLORS[s], width: 7 }, showlegend: false,
+    });
+  });
+
+  if (G) {
+    // LOS rays to waypoints
+    if (S.showWpRays) {
+      const rays = [0, 1, 2].map(() => ({ x: [], y: [], z: [] }));
+      NAV.forEach((p, k) => {
+        if (k === 0 && Math.hypot(p.x - G.x, p.y - G.y) < 1) return;
+        pushLine(rays[A.navRes[k].st], P(G.x, G.y, G.z), P(p.x, p.y, p.msl));
+      });
+      rays.forEach((r, s) => traces.push({ type: 'scatter3d', mode: 'lines', x: r.x, y: r.y, z: r.z, hoverinfo: 'skip',
+        line: { color: COLORS[s], width: 3 }, opacity: 0.75, showlegend: false }));
+    }
+    // LOS rays along the track
+    if (S.showTrackRays && S.trackRaySp > 0) {
+      const rays = [0, 1, 2].map(() => ({ x: [], y: [], z: [] }));
+      let next = 0;
+      for (let k = 0; k < n; k++) {
+        if (TRACK.s[k] + 1e-6 < next) continue;
+        next = TRACK.s[k] + S.trackRaySp;
+        pushLine(rays[A.st[k]], P(G.x, G.y, G.z), P(TRACK.x[k], TRACK.y[k], TRACK.z[k]));
+      }
+      rays.forEach((r, s) => traces.push({ type: 'scatter3d', mode: 'lines', x: r.x, y: r.y, z: r.z, hoverinfo: 'skip',
+        line: { color: COLORS[s], width: 1.5 }, opacity: 0.45, showlegend: false }));
+    }
+  }
+
+  // Drop lines
+  if (S.showDrops) {
+    const d = { x: [], y: [], z: [] };
+    for (const p of NAV) pushLine(d, P(p.x, p.y, p.ground), P(p.x, p.y, p.msl));
+    traces.push({ type: 'scatter3d', mode: 'lines', x: d.x, y: d.y, z: d.z, hoverinfo: 'skip',
+      line: { color: pal().drop, width: 2, dash: 'dot' }, showlegend: false });
+  }
+
+  // Waypoint markers
+  const wx = [], wy = [], wz = [], wc = [], wt = [], wl = [], wcd = [];
+  NAV.forEach((p, k) => {
+    const q = P(p.x, p.y, p.msl);
+    wx.push(q[0]); wy.push(q[1]); wz.push(q[2]); wcd.push('nav:' + k);
+    const r = A ? A.navRes[k] : null;
+    wc.push(r ? COLORS[r.st] : '#888');
+    wl.push(k === 0 ? 'Home' : String(p.seq));
+    wt.push('<b>' + esc(p.name) + '</b> ' + esc(p.cmdName) + '<br>' + fAlt(p.msl) + ' ' + S.altU + ' MSL / ' +
+      fAlt(p.msl - p.ground) + ' AGL<br>' + (r ? 'Range ' + fDist(r.d) + ' ' + S.distU + '<br>LOS margin ' +
+      (isFinite(r.crit) ? fAlt(r.crit) + ' ' + S.altU : '-') + '<br>' + STATUS_TEXT[r.st] : ''));
+  });
+  // In dark mode the labels are drawn by sceneLabels() instead: plain text cannot
+  // be read against both the light terrain and the dark background.
+  traces.push({ type: 'scatter3d', mode: S.showLabels && !isDark() ? 'markers+text' : 'markers', x: wx, y: wy, z: wz,
+    customdata: wcd, text: wl, hovertext: wt, hovertemplate: '%{hovertext}<extra></extra>', textposition: 'top center',
+    textfont: { size: 11, color: '#111' }, marker: { size: 4.5, color: wc, line: { color: '#fff', width: 1 } },
+    showlegend: false });
+
+  // GCS
+  if (G) {
+    traces.push({ type: 'scatter3d', mode: 'lines', x: [G.x / du, G.x / du], y: [G.y / du, G.y / du],
+      z: [G.ground / au, G.z / au], line: { color: pal().blue, width: 8 }, hoverinfo: 'skip', showlegend: false });
+    traces.push({ type: 'scatter3d', mode: isDark() ? 'markers' : 'markers+text', x: [G.x / du], y: [G.y / du], z: [G.z / au], text: ['GCS'],
+      textposition: 'top center', textfont: { color: pal().blue, size: 13 },
+      marker: { size: 7, color: pal().blue, symbol: 'diamond' },
+      hovertemplate: 'GCS antenna<br>' + fAlt(G.z) + ' ' + S.altU + ' MSL (' + fAlt(S.gcsAgl) + ' AGL)<extra></extra>',
+      showlegend: false });
+  }
+
+  // Deepest point of each below-ground stretch
+  if (GROUND_HITS.length) {
+    traces.push({ type: 'scatter3d', mode: 'markers', name: 'Below ground',
+      x: GROUND_HITS.map((h) => TRACK.x[h.deep] / du), y: GROUND_HITS.map((h) => TRACK.y[h.deep] / du),
+      z: GROUND_HITS.map((h) => TRACK.ground[h.deep] / au), customdata: GROUND_HITS.map((h) => h.deep),
+      text: GROUND_HITS.map((h) => '<b>Track below ground</b><br>' + esc(segLabel(h.deep)) + '<br>' + fAlt(h.depth) + ' ' + S.altU + ' below terrain'),
+      hovertemplate: '%{text}<extra></extra>',
+      marker: { size: 7, color: '#ff00c8', symbol: 'x', line: { color: '#000', width: 1 } }, showlegend: false });
+  }
+
+  // Selected point + its ray
+  const sp = selectedPoint();
+  if (sp && G) {
+    const a = P(G.x, G.y, G.z), b = P(sp.x, sp.y, sp.z);
+    traces.push({ type: 'scatter3d', mode: 'lines+markers', x: [a[0], b[0]], y: [a[1], b[1]], z: [a[2], b[2]],
+      line: { color: '#ffd400', width: 6 }, marker: { size: [0, 8], color: '#ffd400', line: { color: '#000', width: 1 } },
+      hoverinfo: 'skip', showlegend: false });
+  }
+  return traces;
+}
+
+// Dark mode waypoint and GCS labels, on a backing box.
+function sceneLabels() {
+  if (!isDark()) return [];
+  const du = DIST_U[S.distU], au = ALT_U[S.altU];
+  const label = (x, y, z, text, color, yshift) => ({ x: x / du, y: y / du, z: z / au, text, showarrow: false, yshift,
+    font: { size: 11, color }, bgcolor: 'rgba(18,22,29,0.8)', borderpad: 1 });
+  const out = S.showLabels ? NAV.map((p, k) => label(p.x, p.y, p.msl, k === 0 ? 'Home' : String(p.seq), '#ffffff', 14)) : [];
+  if (G) out.push(label(G.x, G.y, G.z, 'GCS', pal().blue, 30));
+  return out;
+}
+
+function layout3d() {
+  const du = DIST_U[S.distU], au = ALT_U[S.altU], zr = zRange();
+  // Shaded axis walls (as in Colin's version) so the terrain edge stands out.
+  const c = pal();
+  const ax = (title, range) => ({ title: { text: title }, range, showbackground: true, backgroundcolor: c.wall,
+    gridcolor: c.wallGrid, zerolinecolor: c.wallGrid, linecolor: c.wallGrid });
+  return {
+    ...themeLayout(),
+    uirevision: 'keep',
+    margin: { l: 0, r: 0, t: 0, b: 0 },
+    scene: {
+      annotations: sceneLabels(),
+      uirevision: 'keep',
+      aspectmode: 'manual',
+      aspectratio: aspect(),
+      xaxis: ax('East of home (' + S.distU + ')', [T.x0 / du, T.x1 / du]),
+      yaxis: ax('North of home (' + S.distU + ')', [T.y0 / du, T.y1 / du]),
+      zaxis: ax('Elevation MSL (' + S.altU + ')', [zr[0] / au, zr[1] / au]),
+      camera: { eye: { x: 1.05, y: -1.25, z: 0.8 } },
+    },
+  };
+}
+
+function render3d() {
+  Plotly.react('plot3d', build3dTraces(), layout3d(), { displaylogo: false, responsive: true });
+}
+
+// ------------------------------------------------------------------
+// Charts
+// ------------------------------------------------------------------
+function renderMargin() {
+  const el = $('margin');
+  if (!A) { Plotly.purge(el); el._losClick = false; return; }
+  const au = ALT_U[S.altU];
+  const tmin = Array.from(TRACK.t, (v) => v / 60);
+  const cap = (v) => (isFinite(v) ? v / au : null);
+  const traces = [{
+    type: 'scatter', mode: 'lines', name: A.P.fresnel ? 'Fresnel clearance' : 'LOS clearance',
+    x: tmin, y: Array.from(A.crit, cap), line: { color: pal().blue, width: 1.6 },
+    customdata: Array.from({ length: TRACK.n }, (_, i) => segLabel(i)),
+    hovertemplate: 'T+%{x:.2f} min<br>%{customdata}<br>%{y:.0f} ' + S.altU + '<extra></extra>',
+  }];
+  if (A.P.fresnel) {
+    traces.push({ type: 'scatter', mode: 'lines', name: 'Geometric LOS clearance', x: tmin, y: Array.from(A.geo, cap),
+      line: { color: '#8a94a6', width: 1, dash: 'dot' }, hoverinfo: 'skip' });
+  }
+  traces.push({ type: 'scatter', mode: 'lines', name: 'Aircraft AGL', x: tmin,
+    y: TRACK.z.map((z, i) => (z - TRACK.ground[i]) / au), line: { color: '#9c6ade', width: 1 }, visible: 'legendonly',
+    hovertemplate: 'AGL %{y:.0f} ' + S.altU + '<extra></extra>' });
+  const shapes = A.obs.map((r) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: r.t0 / 60, x1: Math.max(r.t1, r.t0 + 0.5) / 60,
+    y0: 0, y1: 1, fillcolor: pal().obs, line: { width: 0 } }));
+  shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: pal().red, width: 1 } });
+  const every = Math.max(1, Math.ceil(NAV.length / 30));
+  const ann = [];
+  NAV.forEach((p, k) => {
+    if (k === 0) return;
+    const x = TRACK.t[p.idx] / 60;
+    shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1, line: { color: pal().wpLine, width: 1, dash: 'dot' } });
+    if (k % every === 0) ann.push({ x, y: 1, xref: 'x', yref: 'paper', text: String(p.seq), showarrow: false, yanchor: 'bottom', font: { size: 10, color: pal().wpText } });
+  });
+  // Keep the zero line readable when margins are large.
+  let lo = 0, hi = 0;
+  for (const v of A.crit) if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  Plotly.react(el, traces, {
+    ...themeLayout(), margin: { l: 60, r: 16, t: 22, b: 40 }, shapes, annotations: ann, hovermode: 'x unified',
+    xaxis: { ...themeAxis(), title: { text: 'Mission time (min)' }, range: [0, TRACK.t[TRACK.n - 1] / 60 || 1] },
+    yaxis: { ...themeAxis(), title: { text: 'Clearance (' + S.altU + ')' }, range: [(lo - (hi - lo) * 0.05) / au, (hi + (hi - lo) * 0.05 + 1) / au] },
+    legend: { orientation: 'h', x: 0, y: -0.25 }, uirevision: S.altU,
+  }, { displaylogo: false, responsive: true });
+  if (!el._losClick) {
+    el._losClick = true;
+    el.on('plotly_click', (ev) => {
+      const pt = ev && ev.points && ev.points[0];
+      if (pt && pt.pointIndex != null) selectTrack(pt.pointIndex);
+    });
+  }
+}
+
+function selectedPoint() {
+  if (!selected) return null;
+  if (selected.kind === 'nav') {
+    const p = NAV[selected.i];
+    return p ? { x: p.x, y: p.y, z: p.msl, label: p.name + ' (' + p.cmdName + ')', t: TRACK.t[p.idx] } : null;
+  }
+  const i = selected.i;
+  if (i == null || i >= TRACK.n) return null;
+  return { x: TRACK.x[i], y: TRACK.y[i], z: TRACK.z[i], label: segLabel(i), t: TRACK.t[i] };
+}
+
+function renderRay() {
+  const el = $('ray');
+  const sp = selectedPoint();
+  if (!sp || !G) { Plotly.purge(el); $('rayTitle').textContent = G ? '(click the track or a waypoint)' : ''; return; }
+  const P = A.P, du = DIST_U[S.distU], au = ALT_U[S.altU];
+  const dx = sp.x - G.x, dy = sp.y - G.y, dz = sp.z - G.z, d = Math.hypot(dx, dy);
+  const n = Math.max(2, Math.ceil(d / RAY_STEP));
+  const xs = [], terr = [], los = [], fz = [];
+  let worstI = -1, worstC = Infinity, geoMin = Infinity;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, d1 = d * t, d2 = d - d1;
+    const h = elev(G.x + dx * t, G.y + dy * t);
+    const bulge = P.curv ? d1 * d2 / (2 * P.kR) : 0;
+    const l = G.z + dz * t;
+    const f = P.fresnel && d > 0 ? P.frac * Math.sqrt(P.lambda * d1 * d2 / d) : 0;
+    xs.push(d1 / du); terr.push((h + bulge) / au); los.push(l / au); fz.push((l - f) / au);
+    if (i > 0 && i < n) {
+      const g = l - h - bulge;
+      if (g < geoMin) geoMin = g;
+      if (g - f < worstC) { worstC = g - f; worstI = i; }
+    }
+  }
+  const st = geoMin < 0 ? 2 : worstC < 0 ? 1 : 0;
+  $('rayTitle').innerHTML = '— GCS to ' + esc(sp.label) + ', T+' + fTime(sp.t) + ', ' + fDist(d) + ' ' + S.distU +
+    ' &nbsp;<span class="pill s' + st + '">' + STATUS_TEXT[st] + '</span>';
+  let lo = Infinity;
+  for (const v of terr) if (v < lo) lo = v;
+  const traces = [
+    { type: 'scatter', mode: 'lines', name: P.curv ? 'Terrain + earth curvature' : 'Terrain', x: xs, y: terr, fill: 'tozeroy',
+      fillcolor: pal().terrainFill, line: { color: pal().terrain, width: 1.5 },
+      hovertemplate: '%{x:.2f} ' + S.distU + '<br>Terrain %{y:.0f} ' + S.altU + '<extra></extra>' },
+    { type: 'scatter', mode: 'lines', name: 'Line of sight', x: xs, y: los, line: { color: COLORS[st], width: 2 },
+      hovertemplate: 'LOS %{y:.0f} ' + S.altU + '<extra></extra>' },
+  ];
+  if (P.fresnel) {
+    traces.push({ type: 'scatter', mode: 'lines', name: Math.round(P.frac * 100) + '% Fresnel zone (lower edge)', x: xs, y: fz,
+      line: { color: COLORS[1], width: 1.2, dash: 'dash' }, hovertemplate: 'Fresnel %{y:.0f} ' + S.altU + '<extra></extra>' });
+  }
+  if (worstI > 0) {
+    traces.push({ type: 'scatter', mode: 'markers', name: 'Tightest point (' + fAlt(worstC) + ' ' + S.altU + ')',
+      x: [xs[worstI]], y: [terr[worstI]], marker: { color: pal().mark, size: 8, symbol: 'x' }, hoverinfo: 'skip' });
+  }
+  const top = Math.max(...los, ...terr);
+  Plotly.react(el, traces, {
+    ...themeLayout(), margin: { l: 60, r: 16, t: 10, b: 40 }, hovermode: 'x unified',
+    xaxis: { ...themeAxis(), title: { text: 'Distance from GCS (' + S.distU + ')' } },
+    yaxis: { ...themeAxis(), title: { text: 'Elevation MSL (' + S.altU + ')' }, range: [lo - (top - lo) * 0.05, top + (top - lo) * 0.08] },
+    legend: { orientation: 'h', x: 0, y: -0.25 },
+  }, { displaylogo: false, responsive: true });
+}
+
+// ------------------------------------------------------------------
+// Summary + tables
+// ------------------------------------------------------------------
+function renderBanner() {
+  const el = $('groundBanner');
+  if (!GROUND_HITS.length) { el.style.display = 'none'; return; }
+  const show = GROUND_HITS.slice(0, 8);
+  const worst = GROUND_HITS.reduce((a, h) => (h.depth > a.depth ? h : a));
+  el.innerHTML = '<div class="head">⚠ WARNING: flight path goes below ground level in ' + GROUND_HITS.length +
+    (GROUND_HITS.length === 1 ? ' place' : ' places') + ' (up to ' + fAlt(worst.depth) + ' ' + S.altU + ' below terrain)</div><ul>' +
+    show.map((h) => '<li data-track="' + h.deep + '">' + esc(segLabel(h.i0) === segLabel(h.i1) ? segLabel(h.i0) : segLabel(h.i0) + ' to ' + segLabel(h.i1)) +
+      ', T+' + fTime(TRACK.t[h.i0]) + ', ' + fDist(TRACK.s[h.i1] - TRACK.s[h.i0]) + ' ' + S.distU + ' long, deepest ' +
+      fAlt(h.depth) + ' ' + S.altU + ' below ground</li>').join('') +
+    (GROUND_HITS.length > show.length ? '<li>and ' + (GROUND_HITS.length - show.length) + ' more</li>' : '') +
+    '</ul><div style="margin-top:6px;font-size:12px;opacity:.9">Based on SRTM terrain (about 30 m resolution, no trees or buildings). Check waypoint altitudes and altitude frames in Mission Planner.</div>';
+  el.style.display = 'block';
+}
+function renderSummary() {
+  const c = $('cards');
+  if (!A) {
+    c.innerHTML = '<div class="card bad"><div class="k">GCS</div><div class="v" style="font-size:14px">GCS is outside the terrain data. Move it inside the plotted area.</div></div>';
+    return;
+  }
+  const pct = A.totalTime > 0 ? (100 * A.obsTime / A.totalTime) : 0;
+  const card = (k, v, cls) => '<div class="card ' + (cls || '') + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+  c.innerHTML =
+    card('Mission time at cruise', fTime(A.totalTime)) +
+    card('Track length', fDist(TRACK.total, 1) + ' ' + S.distU) +
+    card('Time obstructed', fTime(A.obsTime) + ' <span class="sub">(' + pct.toFixed(1) + '%)</span>', A.obsTime > 0 ? 'bad' : 'ok') +
+    (A.P.fresnel ? card('Time terrain blocks LOS', fTime(A.geoTime), A.geoTime > 0 ? 'bad' : 'ok') : '') +
+    card('Longest obstruction', A.longest > 0 ? fDur(A.longest) : 'none', A.longest > 0 ? 'bad' : 'ok') +
+    card('Obstruction intervals', String(A.obs.length), A.obs.length ? 'bad' : 'ok') +
+    card('Max range from GCS', fDist(A.maxRange, 1) + ' ' + S.distU);
+}
+
+function renderIntervals() {
+  const tb = $('intervals');
+  if (!A) { tb.innerHTML = ''; return; }
+  if (!A.obs.length) {
+    tb.innerHTML = '<tbody><tr><td class="l">No obstruction along the track with the current settings.</td></tr></tbody>';
+    return;
+  }
+  let h = '<thead><tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th class="l">From</th><th class="l">To</th>' +
+    '<th>Distance (' + S.distU + ')</th><th>Worst margin (' + S.altU + ')</th><th class="l">Worst</th></tr></thead><tbody>';
+  A.obs.forEach((r, k) => {
+    const w = r.worst;
+    const sel = selected && selected.kind === 'track' && selected.i === w ? ' class="sel"' : '';
+    h += '<tr data-track="' + w + '"' + sel + '><td>' + (k + 1) + '</td><td>' + fTime(r.t0) + '</td><td>' + fTime(r.t1) + '</td><td><b>' +
+      fDur(r.dur) + '</b></td><td class="l">' + esc(segLabel(r.i0)) + '</td><td class="l">' + esc(segLabel(r.i1)) + '</td><td>' +
+      fDist(TRACK.s[r.i1] - TRACK.s[r.i0]) + '</td><td>' + fAlt(A.crit[w]) + '</td><td class="l"><span class="pill s' + A.st[w] + '">' +
+      STATUS_TEXT[A.st[w]] + '</span></td></tr>';
+  });
+  tb.innerHTML = h + '</tbody>';
+}
+
+function renderWps() {
+  const tb = $('wps');
+  let h = '<thead><tr><th>WP</th><th class="l">Command</th><th class="l">Alt frame</th><th>Lat</th><th>Lon</th><th>Alt MSL (' + S.altU +
+    ')</th><th>AGL (' + S.altU + ')</th><th>Range (' + S.distU + ')</th><th>Arrive</th><th>Margin (' + S.altU + ')</th><th class="l">LOS</th></tr></thead><tbody>';
+  NAV.forEach((p, k) => {
+    const r = A ? A.navRes[k] : null;
+    const sel = selected && selected.kind === 'nav' && selected.i === k ? ' class="sel"' : '';
+    h += '<tr data-nav="' + k + '"' + sel + '><td>' + (k === 0 ? 'H' : p.seq) + '</td><td class="l">' + esc(p.cmdName) + '</td><td class="l">' +
+      esc(p.frameLabel) + '</td><td>' + p.lat.toFixed(6) + '</td><td>' + p.lon.toFixed(6) + '</td><td>' + fAlt(p.msl) + '</td><td' +
+      (k > 0 && p.cmd !== 21 && p.cmd !== 85 && p.msl - p.ground <= 0 ? ' class="neg"' : '') + '>' +
+      fAlt(p.msl - p.ground) + '</td><td>' + (r ? fDist(r.d) : '-') + '</td><td>' + fTime(TRACK.t[p.idx]) + '</td><td>' +
+      (r && isFinite(r.crit) ? fAlt(r.crit) : '-') + '</td><td class="l">' + (r ? '<span class="pill s' + r.st + '">' + STATUS_TEXT[r.st] + '</span>' : '-') +
+      '</td></tr>';
+  });
+  tb.innerHTML = h + '</tbody>';
+}
+
+function renderNotes() {
+  const notes = [
+    'Mission times assume the aircraft flies the straight legs between waypoints at a constant ground speed (no wind, turns, climbs or loiters).',
+    'An obstruction interval is a stretch of track where the selected criterion fails. "Terrain blocked" means the straight line from the GCS antenna to the aircraft passes below terrain.',
+    'Terrain: SRTM tiles ' + D.meta.tiles.join(', ') + ' from the Mission Planner cache, ' + D.meta.terrainStepArcsec + ' arcsec grid (about ' +
+      Math.round(RAY_STEP) + ' m). Buildings, trees and other obstacles are not included.',
+    'Terrain-frame altitudes are set above the terrain at each waypoint. Legs are straight lines that climb or descend linearly between waypoints, unless "Terrain follow enabled" is checked: then legs between two terrain-frame waypoints follow the ground contour.',
+  ].concat(D.notes);
+  $('notes').innerHTML = notes.map((t) => '<li>' + esc(t) + '</li>').join('');
+}
+
+// ------------------------------------------------------------------
+// Controls
+// ------------------------------------------------------------------
+function fillSelect(id, opts) { $(id).innerHTML = Object.keys(opts).map((k) => '<option>' + k + '</option>').join(''); }
+fillSelect('gcsAglU', ALT_U); fillSelect('speedU', SPD_U); fillSelect('altU', ALT_U); fillSelect('distU', DIST_U);
+
+function syncInputs() {
+  $('gcsLat').value = (+S.gcsLat).toFixed(6);
+  $('gcsLon').value = (+S.gcsLon).toFixed(6);
+  $('gcsAglU').value = S.aglU;
+  $('gcsAgl').value = +(S.gcsAgl / ALT_U[S.aglU]).toFixed(1);
+  $('speedU').value = S.spdU;
+  $('speed').value = +(S.speed / SPD_U[S.spdU]).toFixed(1);
+  $('missionSpeed').checked = S.useMissionSpeed;
+  $('missionSpeedRow').style.display = HAS_MISSION_SPEED ? '' : 'none';
+  $('crit').value = S.crit;
+  const c = CRIT[S.crit];
+  $('mhz').value = S.crit === 'custom' ? S.mhz : (c.mhz || '');
+  $('pct').value = S.crit === 'custom' ? S.pct : (c.pct || '');
+  $('mhz').disabled = $('pct').disabled = S.crit !== 'custom';
+  $('customRow').style.display = S.crit === 'geo' ? 'none' : '';
+  $('curv').checked = S.curv;
+  $('kf').value = S.kf;
+  $('kf').disabled = !S.curv;
+  $('exag').value = S.exag;
+  $('exagNum').value = S.exag;
+  $('exagVal').textContent = S.exag + '×';
+  $('altU').value = S.altU;
+  $('distU').value = S.distU;
+  $('showWpRays').checked = S.showWpRays;
+  $('showTrackRays').checked = S.showTrackRays;
+  $('trackRaySp').value = Math.round(S.trackRaySp);
+  $('trackRaySp').disabled = !S.showTrackRays;
+  $('showDrops').checked = S.showDrops;
+  $('showLabels').checked = S.showLabels;
+  $('terrainFollow').checked = S.terrainFollow;
+  $('terrainFollowHint').textContent = !TRACK.followLegs ? 'No legs between two terrain-frame waypoints in this mission.' :
+    S.terrainFollow ? 'Legs between terrain-frame waypoints follow the ground contour.' : 'All legs are straight lines between waypoints.';
+  $('cscale').value = S.cscale;
+  $('opac').value = S.opac;
+  $('opacHint').style.display = S.opac < 1 ? '' : 'none';
+  $('contours').checked = S.contours;
+}
+
+function gcsInfo() {
+  const el = $('gcsInfo');
+  if (!G) {
+    el.innerHTML = '<span class="err">Outside terrain data.</span> Terrain covers lat ' + T.lat0.toFixed(4) + ' to ' + T.lat1.toFixed(4) +
+      ', lon ' + T.lon0.toFixed(4) + ' to ' + T.lon1.toFixed(4) + '.';
+    return;
+  }
+  const hd = Math.hypot(G.x - NAV[0].x, G.y - NAV[0].y);
+  el.innerHTML = 'Ground ' + fAlt(G.ground) + ' ' + S.altU + ' MSL, antenna ' + fAlt(G.z) + ' ' + S.altU + ' MSL' +
+    (hd > 5 ? '<br>' + fDist(hd) + ' ' + S.distU + ' from mission home' : '');
+}
+
+let timer = null, pendingFull = false;
+function update(full = true) {
+  pendingFull = pendingFull || full;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (pendingFull) analyze();
+    pendingFull = false;
+    gcsInfo();
+    renderBanner();
+    render3d();
+    renderSummary();
+    renderIntervals();
+    renderMargin();
+    renderRay();
+    renderWps();
+    save();
+  }, 60);
+}
+
+function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
+function bind(id, ev, fn) { $(id).addEventListener(ev, fn); }
+
+bind('gcsLat', 'change', () => { const v = num('gcsLat'); if (v != null) { S.gcsLat = v; update(); } });
+bind('gcsLon', 'change', () => { const v = num('gcsLon'); if (v != null) { S.gcsLon = v; update(); } });
+bind('gcsAgl', 'input', () => { const v = num('gcsAgl'); if (v != null && v >= 0) { S.gcsAgl = v * ALT_U[S.aglU]; update(); } });
+bind('gcsAglU', 'change', () => { S.aglU = $('gcsAglU').value; syncInputs(); save(); });
+bind('speed', 'input', () => { const v = num('speed'); if (v != null && v > 0) { S.speed = v * SPD_U[S.spdU]; update(); } });
+bind('speedU', 'change', () => { S.spdU = $('speedU').value; syncInputs(); save(); });
+bind('missionSpeed', 'change', () => { S.useMissionSpeed = $('missionSpeed').checked; update(); });
+bind('crit', 'change', () => {
+  S.crit = $('crit').value;
+  if (S.crit === 'custom' && !(S.mhz > 0)) { S.mhz = 2400; S.pct = 60; }
+  syncInputs(); update();
+});
+bind('mhz', 'input', () => { const v = num('mhz'); if (v > 0) { S.mhz = v; update(); } });
+bind('pct', 'input', () => { const v = num('pct'); if (v != null && v >= 0) { S.pct = v; update(); } });
+bind('curv', 'change', () => { S.curv = $('curv').checked; syncInputs(); update(); });
+bind('kf', 'input', () => { const v = num('kf'); if (v > 0) { S.kf = v; update(); } });
+function setExag(v) {
+  if (!(v > 0)) return;
+  S.exag = Math.min(MAX_EXAG, Math.round(v * 10) / 10);
+  syncInputs();
+  Plotly.relayout('plot3d', { 'scene.aspectratio': aspect() });
+  save();
+}
+bind('exag', 'input', () => setExag(parseFloat($('exag').value)));
+bind('exagNum', 'change', () => setExag(num('exagNum')));
+bind('altU', 'change', () => { S.altU = $('altU').value; S.aglU = S.altU; syncInputs(); update(false); });
+bind('distU', 'change', () => { S.distU = $('distU').value; syncInputs(); update(false); });
+bind('showWpRays', 'change', () => { S.showWpRays = $('showWpRays').checked; update(false); });
+bind('showTrackRays', 'change', () => { S.showTrackRays = $('showTrackRays').checked; syncInputs(); update(false); });
+bind('trackRaySp', 'change', () => { const v = num('trackRaySp'); if (v >= 10) { S.trackRaySp = v; update(false); } });
+bind('showDrops', 'change', () => { S.showDrops = $('showDrops').checked; update(false); });
+bind('showLabels', 'change', () => { S.showLabels = $('showLabels').checked; update(false); });
+bind('terrainFollow', 'change', () => { S.terrainFollow = $('terrainFollow').checked; applyTrackMode(); syncInputs(); update(); });
+bind('cscale', 'change', () => { S.cscale = $('cscale').value; update(false); });
+bind('opac', 'input', () => { S.opac = parseFloat($('opac').value); syncInputs(); update(false); });
+bind('contours', 'change', () => { S.contours = $('contours').checked; update(false); });
+$('groundBanner').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-track]');
+  if (li) selectTrack(+li.dataset.track);
+});
+bind('homeBtn', 'click', () => { S.gcsLat = D.home.lat; S.gcsLon = D.home.lon; syncInputs(); update(); });
+bind('resetAll', 'click', () => {
+  S = Object.assign({}, FACTORY); selected = null;
+  try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
+  applyTrackMode();
+  syncInputs(); update();
+});
+
+// Theme: shared by every mission file opened in this browser, so it is kept
+// apart from the per-file settings.
+function syncTheme() { $('themeBtn').textContent = isDark() ? 'Light mode' : 'Dark mode'; }
+bind('themeBtn', 'click', () => {
+  document.documentElement.dataset.theme = isDark() ? 'light' : 'dark';
+  try { localStorage.setItem('antennaLOS:theme', document.documentElement.dataset.theme); } catch (e) { /* ignore */ }
+  syncTheme();
+  update(false);
+});
+syncTheme();
+
+let picking = false;
+function setPicking(on) {
+  picking = on;
+  $('pickBtn').classList.toggle('on', on);
+  $('pickHint').style.display = on ? 'block' : 'none';
+}
+bind('pickBtn', 'click', () => setPicking(!picking));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setPicking(false); });
+
+function selectNav(k) { selected = { kind: 'nav', i: k }; update(false); }
+function selectTrack(i) { selected = { kind: 'track', i }; update(false); }
+
+$('intervals').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-track]');
+  if (tr) selectTrack(+tr.dataset.track);
+});
+$('wps').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-nav]');
+  if (tr) selectNav(+tr.dataset.nav);
+});
+
+// ------------------------------------------------------------------
+// Startup
+// ------------------------------------------------------------------
+$('title').textContent = D.meta.mission;
+$('subtitle').textContent = (NAV.length - 1) + ' mission waypoints · home ' + D.home.lat.toFixed(5) + ', ' + D.home.lon.toFixed(5);
+$('genInfo').textContent = 'Generated ' + D.meta.generated + ' by ' + D.meta.app + '. Settings are remembered in this browser for this file.';
+document.title = 'LOS - ' + D.meta.mission;
+renderNotes();
+syncInputs();
+analyze();
+if (A && A.obs.length) {
+  const longest = A.obs.reduce((a, r) => (r.dur > a.dur ? r : a));
+  selected = { kind: 'track', i: longest.worst };
+} else {
+  selected = { kind: 'nav', i: NAV.length - 1 };
+}
+gcsInfo();
+renderBanner();
+render3d();
+renderSummary();
+renderIntervals();
+renderMargin();
+renderRay();
+renderWps();
+
+$('plot3d').on('plotly_click', (ev) => {
+  const pt = ev && ev.points && ev.points[0];
+  if (!pt) return;
+  const du = DIST_U[S.distU];
+  if (picking) {
+    if (pt.x == null || pt.y == null) return;
+    S.gcsLon = toLon(pt.x * du);
+    S.gcsLat = toLat(pt.y * du);
+    setPicking(false);
+    syncInputs();
+    update();
+    return;
+  }
+  const cd = pt.customdata;
+  if (typeof cd === 'string' && cd.startsWith('nav:')) selectNav(+cd.slice(4));
+  else if (typeof cd === 'number') selectTrack(cd);
+});
+})();
+</script>
+</body>
+</html>

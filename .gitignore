@@ -1,0 +1,14 @@
+# PyInstaller output (rebuild with build_exe.bat)
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated plots (recreate by running the tool on the .waypoints file)
+*_LOS.html
+
+# Icon preview from icons/make_icon.py
+icons/icon_preview.png
