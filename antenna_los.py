@@ -36,7 +36,7 @@ from array import array
 from pathlib import Path
 
 APP_NAME = "Antenna LOS"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
 
 FT_TO_M = 0.3048
 ALT_UNITS = {"ft": FT_TO_M, "m": 1.0}
@@ -989,17 +989,18 @@ def main(argv=None):
     progress = [False]
 
     def console_log(msg):
-        # Download progress rewrites one line; anything else starts a new one.
+        # Download progress rewrites one line; anything else starts a new one. Flushed, so a
+        # program reading the output through a pipe (MCS) gets each line as it happens.
         if msg.startswith("Downloading "):
             print("\r" + msg.ljust(60), end="", flush=True)
         else:
-            print(("\n" if progress[0] else "") + msg)
+            print(("\n" if progress[0] else "") + msg, flush=True)
         progress[0] = msg.startswith("Downloading ")
 
     try:
         out = generate(opts, log=console_log)
     except MissionError as exc:
-        print(f"\nERROR: {exc}", file=sys.stderr)
+        print(f"\nERROR: {exc}", file=sys.stderr, flush=True)
         return 1
     if not args.no_open:
         open_in_browser(out)

@@ -19,6 +19,23 @@ python antenna_los.py --help                  (all options)
 
 The HTML is written next to the mission as `<mission>_LOS.html` and opened in the default browser.
 
+## As an MCS plugin
+
+This folder is an MCS plugin: `mcs-plugin.json` tells MCS how to run `dist\AntennaLOS.exe`
+(build it first, see below). In MCS, CONFIG > Plugins > **Add plugin folder…** and pick this
+folder; the plugin's settings (antenna height, speed, criterion, units…) are set there.
+Add a **Plugin** panel (PLAN screen) and press **Run**: MCS gives the program the PLAN mission
+(unsaved edits included) and the SRTM squares around it, and shows the page in the panel.
+
+In MCS the page:
+- takes MCS's theme (light / dark and colours) instead of its own Dark mode button;
+- keeps its display choices, and the antenna spot for each mission home position, in MCS (a
+  sandboxed page has no storage of its own), so moving the antenna once is remembered for that site;
+- can't reach the network or your files.
+
+Edits to `mcs-plugin.json` show in MCS after **Refresh**; edits to `los_template.html` or
+`antenna_los.py` need the exe rebuilt.
+
 ## Terrain data
 
 Terrain comes from Mission Planner's SRTM cache (`C:\ProgramData\Mission Planner\srtm\*.hgt`).
@@ -65,10 +82,11 @@ waypoint or a table row), and a waypoint table.
 ## Rebuilding the exe
 
 Run `build_exe.bat` on an internet-connected machine. It installs PyInstaller and writes
-`dist\AntennaLOS.exe`.
+`dist\AntennaLOS.exe`. Rebuild after changing `antenna_los.py` or `los_template.html`, MCS uses the exe too.
 
 ## Files
 
+- `mcs-plugin.json`: how MCS runs it (args, inputs, settings, page)
 - `antenna_los.py`: mission parsing, terrain loading, HTML generation
 - `los_template.html`: page layout and in-browser LOS calculation
 - `icons/antenna_los.ico`: program icon (redraw with `icons/make_icon.py`)

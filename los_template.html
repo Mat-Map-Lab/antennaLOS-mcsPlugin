@@ -385,7 +385,45 @@ let S = Object.assign({}, FACTORY);
 try { const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (saved) Object.assign(S, saved); } catch (e) { /* storage unavailable */ }
 S.exag = Math.min(MAX_EXAG, S.exag);
 applyTrackMode();
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+
+// Inside MCS (a Plugin panel) the page has no storage of its own: MCS keeps its data and gives it
+// MCS's theme, through window.postMessage (MCS: src/plugins/pageBridge.ts). Kept there: the GCS
+// position for each home position (so the same flying site keeps its antenna spot) and the
+// display choices. Settings MCS passes on every run (its CONFIG > Plugins settings) are not kept.
+const IN_MCS = window.parent !== window;
+const FROM_MCS = ['gcsAgl', 'speed', 'crit', 'exag', 'altU', 'distU'];
+const SITE_KEY = D.home.lat.toFixed(4) + ',' + D.home.lon.toFixed(4);
+const MAX_SITES = 50;
+let mcsData = { prefs: {}, sites: {} };
+
+function save() {
+  if (IN_MCS) {
+    const prefs = {};
+    for (const k of Object.keys(S)) if (!FROM_MCS.includes(k) && k !== 'gcsLat' && k !== 'gcsLon') prefs[k] = S[k];
+    mcsData.prefs = prefs;
+    mcsData.sites[SITE_KEY] = { gcsLat: S.gcsLat, gcsLon: S.gcsLon, at: Date.now() };
+    const keep = Object.keys(mcsData.sites).sort((a, b) => mcsData.sites[b].at - mcsData.sites[a].at).slice(0, MAX_SITES);
+    mcsData.sites = Object.fromEntries(keep.map((k) => [k, mcsData.sites[k]]));
+    window.parent.postMessage({ mcs: 1, type: 'save', data: mcsData }, '*');
+    return;
+  }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
+}
+
+// The data MCS kept from last time.
+function applyMcsData(data) {
+  if (!data || typeof data !== 'object') return;
+  mcsData = { prefs: data.prefs || {}, sites: data.sites || {} };
+  for (const k of Object.keys(mcsData.prefs)) if (!FROM_MCS.includes(k) && k in FACTORY) S[k] = mcsData.prefs[k];
+  const site = mcsData.sites[SITE_KEY];
+  if (site && isFinite(site.gcsLat) && isFinite(site.gcsLon)) { S.gcsLat = site.gcsLat; S.gcsLon = site.gcsLon; }
+  S.exag = Math.min(MAX_EXAG, S.exag);
+  applyTrackMode();
+}
+
+function applyMcsTheme(theme) {
+  document.documentElement.dataset.theme = theme && theme.scheme === 'dark' ? 'dark' : 'light';
+}
 
 // ------------------------------------------------------------------
 // Unit formatting
@@ -1052,6 +1090,7 @@ $('groundBanner').addEventListener('click', (e) => {
 bind('homeBtn', 'click', () => { S.gcsLat = D.home.lat; S.gcsLon = D.home.lon; syncInputs(); update(); });
 bind('resetAll', 'click', () => {
   S = Object.assign({}, FACTORY); selected = null;
+  if (IN_MCS) { mcsData.prefs = {}; delete mcsData.sites[SITE_KEY]; }
   try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
   applyTrackMode();
   syncInputs(); update();
@@ -1090,11 +1129,16 @@ $('wps').addEventListener('click', (e) => {
 });
 
 // ------------------------------------------------------------------
-// Startup
+// Startup (inside MCS: once MCS has sent the theme and the kept data, see the end)
 // ------------------------------------------------------------------
+let started = false;
+function start() {
+started = true;
 $('title').textContent = D.meta.mission;
 $('subtitle').textContent = (NAV.length - 1) + ' mission waypoints · home ' + D.home.lat.toFixed(5) + ', ' + D.home.lon.toFixed(5);
-$('genInfo').textContent = 'Generated ' + D.meta.generated + ' by ' + D.meta.app + '. Settings are remembered in this browser for this file.';
+$('genInfo').textContent = 'Generated ' + D.meta.generated + ' by ' + D.meta.app + '. ' + (IN_MCS
+  ? 'MCS keeps the display settings, and the GCS position for this home position; antenna height, speed and criterion come from CONFIG > Plugins.'
+  : 'Settings are remembered in this browser for this file.');
 document.title = 'LOS - ' + D.meta.mission;
 renderNotes();
 syncInputs();
@@ -1131,6 +1175,30 @@ $('plot3d').on('plotly_click', (ev) => {
   if (typeof cd === 'string' && cd.startsWith('nav:')) selectNav(+cd.slice(4));
   else if (typeof cd === 'number') selectTrack(cd);
 });
+}
+
+if (IN_MCS) {
+  $('themeBtn').style.display = 'none'; // the page follows MCS's theme
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== window.parent || !m || m.mcs !== 1) return;
+    if (m.type === 'init') {
+      applyMcsTheme(m.theme);
+      applyMcsData(m.data);
+      if (!started) start();
+      else { syncInputs(); syncTheme(); update(); }
+    } else if (m.type === 'theme') {
+      applyMcsTheme(m.theme);
+      syncTheme();
+      if (started) update(false);
+    }
+  });
+  window.parent.postMessage({ mcs: 1, type: 'ready' }, '*');
+  // An MCS that doesn't answer (older, or busy): start with the run's settings.
+  setTimeout(() => { if (!started) start(); }, 1500);
+} else {
+  start();
+}
 })();
 </script>
 </body>

@@ -1,0 +1,41 @@
+{
+  "protocol": 1,
+  "id": "antenna-los",
+  "name": "Antenna LOS",
+  "version": "1.1",
+  "description": "Where terrain blocks the line of sight from the ground antenna to the aircraft along the PLAN mission, in 3D. The antenna starts at the mission's home; move it in the page (type it, or Pick on terrain) and MCS keeps that spot for this home position.",
+  "exe": "dist/AntennaLOS.exe",
+  "args": [
+    "{mission}", "-o", "{run}/out.html", "--no-open",
+    "--srtm-dir", "{terrainDir}", "--pad-km", "3", "{allowMissing}",
+    "--gcs-agl", "{gcsAgl}", "--gcs-agl-units", "m",
+    "--speed", "{speed}", "--speed-units", "m/s",
+    "--criterion", "{criterion}", "--exaggeration", "{exaggeration}",
+    "--alt-units", "{altUnits}", "--dist-units", "{distUnits}",
+    "--max-terrain-samples", "{maxSamples}"
+  ],
+  "inputs": ["mission", "terrain"],
+  "terrainMarginM": 3000,
+  "timeoutS": 300,
+  "page": "out.html",
+  "params": [
+    { "id": "gcsAgl", "label": "Antenna height above ground", "type": "number", "quantity": "alt", "default": 1.524, "min": 0, "max": 300 },
+    { "id": "speed", "label": "Cruise speed (ground speed, no wind)", "type": "number", "quantity": "speed", "default": 25.72, "min": 1, "max": 200,
+      "help": "For the timings; the page can apply the mission's DO_CHANGE_SPEED too." },
+    { "id": "criterion", "label": "Obstruction criterion", "type": "choice", "default": "geo",
+      "choices": [
+        { "value": "geo", "label": "Geometric line of sight" },
+        { "value": "f2400", "label": "2.4 GHz, 60% of the first Fresnel zone clear" },
+        { "value": "f900", "label": "900 MHz, 30% of the first Fresnel zone clear" }
+      ] },
+    { "id": "exaggeration", "label": "Terrain vertical exaggeration", "type": "number", "default": 3, "min": 1, "max": 10 },
+    { "id": "altUnits", "label": "Altitudes in the page", "type": "choice", "default": "ft",
+      "choices": [{ "value": "ft", "label": "Feet" }, { "value": "m", "label": "Metres" }] },
+    { "id": "distUnits", "label": "Distances in the page", "type": "choice", "default": "km",
+      "choices": [{ "value": "km", "label": "Kilometres" }, { "value": "nm", "label": "Nautical miles" }, { "value": "mi", "label": "Statute miles" }] },
+    { "id": "allowMissing", "label": "Treat missing terrain as sea level", "type": "flag", "default": false, "arg": "--allow-missing-terrain",
+      "help": "For missions over open ocean, where no SRTM tile exists." },
+    { "id": "maxSamples", "label": "Terrain detail limit (samples)", "type": "number", "default": 3500000, "min": 100000, "max": 20000000,
+      "help": "More is sharper and makes a bigger page (about 2.7 bytes each)." }
+  ]
+}
