@@ -395,6 +395,41 @@ const FROM_MCS = ['gcsAgl', 'speed', 'crit', 'exag', 'altU', 'distU'];
 const SITE_KEY = D.home.lat.toFixed(4) + ',' + D.home.lon.toFixed(4);
 const MAX_SITES = 50;
 let mcsData = { prefs: {}, sites: {} };
+// With MCS's "map" permission (CONFIG > Plugins), the GCS antenna is a marker on MCS's maps
+// (drag it there to move it) and the track is drawn there coloured by line of sight.
+let mcsGranted = [];
+const LOS_COLOURS = ['#1a9e4b', '#e08a00', '#d42a2a'];
+const MAP_POINTS = 4000;
+const canDraw = () => IN_MCS && mcsGranted.includes('map');
+
+function postGcsMarker() {
+  if (!canDraw()) return;
+  window.parent.postMessage({ mcs: 1, type: 'marker', id: 'gcs', lat: S.gcsLat, lon: S.gcsLon, label: 'GCS antenna', draggable: true }, '*');
+}
+
+function postLosOverlay() {
+  if (!canDraw()) return;
+  if (!A) { window.parent.postMessage({ mcs: 1, type: 'overlay', id: 'los', geojson: null }, '*'); return; }
+  const step = Math.max(1, Math.ceil(TRACK.n / MAP_POINTS));
+  const at = (i) => [+toLon(TRACK.x[i]).toFixed(6), +toLat(TRACK.y[i]).toFixed(6)];
+  const idx = [];
+  for (let i = 0; i < TRACK.n; i += step) idx.push(i);
+  if (TRACK.n > 0 && idx[idx.length - 1] !== TRACK.n - 1) idx.push(TRACK.n - 1);
+  const features = [];
+  let cur = null, st = -1;
+  for (const i of idx) {
+    const p = at(i);
+    if (A.st[i] !== st) {
+      if (cur) cur.push(p);
+      st = A.st[i];
+      cur = [p];
+      features.push({ type: 'Feature', properties: { stroke: LOS_COLOURS[st], 'stroke-width': 3, status: STATUS_TEXT[st] },
+        geometry: { type: 'LineString', coordinates: cur } });
+    } else cur.push(p);
+  }
+  const fc = { type: 'FeatureCollection', features: features.filter((f) => f.geometry.coordinates.length > 1) };
+  window.parent.postMessage({ mcs: 1, type: 'overlay', id: 'los', geojson: fc }, '*');
+}
 
 function save() {
   if (IN_MCS) {
@@ -405,6 +440,7 @@ function save() {
     const keep = Object.keys(mcsData.sites).sort((a, b) => mcsData.sites[b].at - mcsData.sites[a].at).slice(0, MAX_SITES);
     mcsData.sites = Object.fromEntries(keep.map((k) => [k, mcsData.sites[k]]));
     window.parent.postMessage({ mcs: 1, type: 'save', data: mcsData }, '*');
+    postGcsMarker();
     return;
   }
   try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
@@ -1030,7 +1066,7 @@ function update(full = true) {
   pendingFull = pendingFull || full;
   clearTimeout(timer);
   timer = setTimeout(() => {
-    if (pendingFull) analyze();
+    if (pendingFull) { analyze(); postLosOverlay(); }
     pendingFull = false;
     gcsInfo();
     renderBanner();
@@ -1183,6 +1219,7 @@ if (IN_MCS) {
     const m = e.data;
     if (e.source !== window.parent || !m || m.mcs !== 1) return;
     if (m.type === 'init') {
+      mcsGranted = Array.isArray(m.granted) ? m.granted : [];
       applyMcsTheme(m.theme);
       applyMcsData(m.data);
       if (!started) start();
@@ -1191,6 +1228,11 @@ if (IN_MCS) {
       applyMcsTheme(m.theme);
       syncTheme();
       if (started) update(false);
+    } else if (m.type === 'markerMoved' && m.id === 'gcs' && isFinite(m.lat) && isFinite(m.lon)) {
+      // Dragged on an MCS map.
+      S.gcsLat = m.lat; S.gcsLon = m.lon;
+      syncInputs();
+      update();
     }
   });
   window.parent.postMessage({ mcs: 1, type: 'ready' }, '*');

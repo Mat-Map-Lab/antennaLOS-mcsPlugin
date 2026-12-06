@@ -18,6 +18,7 @@
   "terrainMarginM": 3000,
   "timeoutS": 300,
   "page": "out.html",
+  "permissions": ["map"],
   "params": [
     { "id": "gcsAgl", "label": "Antenna height above ground", "type": "number", "quantity": "alt", "default": 1.524, "min": 0, "max": 300 },
     { "id": "speed", "label": "Cruise speed (ground speed, no wind)", "type": "number", "quantity": "speed", "default": 25.72, "min": 1, "max": 200,

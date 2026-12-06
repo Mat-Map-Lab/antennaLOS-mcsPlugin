@@ -24,14 +24,18 @@ The HTML is written next to the mission as `<mission>_LOS.html` and opened in th
 This folder is an MCS plugin: `mcs-plugin.json` tells MCS how to run `dist\AntennaLOS.exe`
 (build it first, see below). In MCS, CONFIG > Plugins > **Add plugin folder…** and pick this
 folder; the plugin's settings (antenna height, speed, criterion, units…) are set there.
-Add a **Plugin** panel (PLAN screen) and press **Run**: MCS gives the program the PLAN mission
+Right-click a tab bar, Plan > **Antenna LOS**, and press **Run**: MCS gives the program the PLAN mission
 (unsaved edits included) and the SRTM squares around it, and shows the page in the panel.
 
 In MCS the page:
 - takes MCS's theme (light / dark and colours) instead of its own Dark mode button;
 - keeps its display choices, and the antenna spot for each mission home position, in MCS (a
   sandboxed page has no storage of its own), so moving the antenna once is remembered for that site;
-- can't reach the network or your files.
+- can't reach the network or your files;
+- with the **Draw on the maps** permission ticked (CONFIG > Plugins > Antenna LOS), puts the GCS
+  antenna on MCS's PLAN and DATA maps as a marker you can drag (the page follows), and draws the
+  track there coloured by line of sight (green clear, orange Fresnel, red terrain blocked). Both
+  go when the last Antenna LOS panel closes.
 
 Edits to `mcs-plugin.json` show in MCS after **Refresh**; edits to `los_template.html` or
 `antenna_los.py` need the exe rebuilt.
