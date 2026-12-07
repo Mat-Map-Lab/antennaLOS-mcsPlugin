@@ -22,14 +22,14 @@ and approaching WP 8).*
    `dist\AntennaLOS.exe`.
 
    - **From a release (no Python needed):** download `AntennaLOS-<version>.zip` from the
-     [Releases page](https://github.com/f16v1per/antennaLOS-mcsPlugin/releases) and unzip it. The
+     [Releases page](https://github.com/Mat-Map-Lab/antennaLOS-mcsPlugin/releases) and unzip it. The
      `AntennaLOS-<version>` folder inside is ready to add.
    - **From source** (if there's no release yet, or to run the latest `main`): clone the repository,
      then run `build_exe.bat` in it to create `dist\AntennaLOS.exe`. `dist\` is not in the
      repository. This needs Python 3.9+; see [Building the exe](#building-the-exe).
 
      ```
-     git clone https://github.com/f16v1per/antennaLOS-mcsPlugin.git
+     git clone https://github.com/Mat-Map-Lab/antennaLOS-mcsPlugin.git
      cd antennaLOS-mcsPlugin
      build_exe.bat
      ```
