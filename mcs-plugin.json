@@ -2,7 +2,7 @@
   "protocol": 1,
   "id": "antenna-los",
   "name": "Antenna LOS",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Where terrain blocks the line of sight from the ground antenna to the aircraft along the PLAN mission, in 3D. The antenna starts at the mission's home; move it in the page (type it, or Pick on terrain) and MCS keeps that spot for this home position.",
   "exe": "dist/AntennaLOS.exe",
   "args": [

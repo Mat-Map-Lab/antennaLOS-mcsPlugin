@@ -36,7 +36,7 @@ from array import array
 from pathlib import Path
 
 APP_NAME = "Antenna LOS"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 
 FT_TO_M = 0.3048
 ALT_UNITS = {"ft": FT_TO_M, "m": 1.0}
