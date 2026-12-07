@@ -1,0 +1,98 @@
+name: Release
+
+# Push a tag like v1.2 to build AntennaLOS.exe and publish a GitHub release with it.
+# Run it by hand (Actions > Release > Run workflow) to build and test without releasing:
+# the zip is then kept as a workflow artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check the version numbers agree
+        id: version
+        run: |
+          $py = Select-String -Path antenna_los.py -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value }
+          $manifest = (Get-Content mcs-plugin.json -Raw | ConvertFrom-Json).version
+          if (-not $py) { throw "APP_VERSION not found in antenna_los.py" }
+          if ($py -ne $manifest) {
+            throw "antenna_los.py says $py but mcs-plugin.json says $manifest"
+          }
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($tag -ne $py) {
+              throw "Tag $env:GITHUB_REF_NAME does not match version $py (antenna_los.py, mcs-plugin.json)"
+            }
+          }
+          "version=$py" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $py"
+
+      - name: Build the exe
+        shell: cmd
+        run: call build_exe.bat
+
+      - name: Smoke test on the sample mission
+        # A made-up 3-arcsec tile N29W103 stands in for SRTM, so the test needs no download.
+        run: |
+          $srtm = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\srtm"
+          python -c "import struct,sys; n=1201; open(sys.argv[1],'wb').write(b''.join(struct.pack('>%dh'%n,*[(r*c)%900 for c in range(n)]) for r in range(n)))" "$srtm\N29W103.hgt"
+          $out = "$env:RUNNER_TEMP\sample_LOS.html"
+          & .\dist\AntennaLOS.exe samples\sample_mission.waypoints -o $out --no-open `
+            --srtm-dir $srtm --max-terrain-samples 100000
+          if ($LASTEXITCODE -ne 0) { throw "AntennaLOS.exe exited with $LASTEXITCODE" }
+          if (-not (Test-Path $out)) { throw "No HTML written" }
+          $size = (Get-Item $out).Length
+          if ($size -lt 100000) { throw "HTML is only $size bytes" }
+          Write-Host "Wrote $size bytes"
+
+      - name: Package the plugin
+        id: package
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $name = "AntennaLOS-$v"
+          $dir = "package\$name"
+          New-Item -ItemType Directory -Force "$dir\dist" | Out-Null
+          Copy-Item dist\AntennaLOS.exe "$dir\dist\"
+          Copy-Item mcs-plugin.json, README.md $dir
+          Compress-Archive -Path $dir -DestinationPath "package\$name.zip"
+          Copy-Item dist\AntennaLOS.exe "package\AntennaLOS-$v.exe"
+          Get-ChildItem package -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii package\SHA256SUMS.txt
+          Get-Content package\SHA256SUMS.txt
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            package/*.zip
+            package/*.exe
+            package/SHA256SUMS.txt
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem package -File).FullName
+          gh release create $env:GITHUB_REF_NAME @files `
+            --title "Antenna LOS ${{ steps.version.outputs.version }}" `
+            --generate-notes `
+            --verify-tag

@@ -88,6 +88,22 @@ waypoint or a table row), and a waypoint table.
 Run `build_exe.bat` on an internet-connected machine. It installs PyInstaller and writes
 `dist\AntennaLOS.exe`. Rebuild after changing `antenna_los.py` or `los_template.html`, MCS uses the exe too.
 
+## Releasing
+
+1. Set the new version in both `APP_VERSION` (`antenna_los.py`) and `version` (`mcs-plugin.json`), and commit.
+2. Tag and push: `git tag v1.2` then `git push origin main v1.2`.
+
+GitHub Actions (`.github/workflows/release.yml`) checks that the tag and both versions agree,
+builds the exe with `build_exe.bat`, runs it on the sample mission, and publishes a release with:
+
+- `AntennaLOS-<version>.zip`: a ready plugin folder (`mcs-plugin.json`, `dist\AntennaLOS.exe`,
+  README). Unzip it and add the folder in MCS with **Add plugin folder…**.
+- `AntennaLOS-<version>.exe`: the program alone.
+- `SHA256SUMS.txt`.
+
+To build and test without releasing, run the workflow by hand (Actions > Release > Run workflow);
+the files are kept as a workflow artifact.
+
 ## Files
 
 - `mcs-plugin.json`: how MCS runs it (args, inputs, settings, page)
