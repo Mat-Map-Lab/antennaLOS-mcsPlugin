@@ -202,10 +202,23 @@ def build_mission(rows):
     pending_speed = None
     current_speed = None
 
-    for row in rows[1:]:
+    # DO_JUMP loops (ArduPilot: repeat N jumps back N times, 0 never jumps) are drawn
+    # once: the loop's first pass, the jump leg back to the target, then a "loop"
+    # point at the jump's start where the track resumes. The page adds the time of
+    # the repeats there. Repeat -1 (forever) is a holding pattern that the operator
+    # ends by sending the aircraft on, so it counts as one repeat.
+    items = rows[1:]
+    index_of_seq = {}
+    for i, row in enumerate(items):
+        index_of_seq.setdefault(row["seq"], i)
+    nav_at_item = {}  # item index -> index of the first nav point at or after it
+    i = 0
+    while i < len(items):
+        row = items[i]
+        nav_at_item.setdefault(i, len(nav))
+        i += 1
         cmd = row["cmd"]
         name = MAV_CMD_NAMES.get(cmd, f"CMD {cmd}")
-
         if cmd == 178:  # DO_CHANGE_SPEED: param2 = speed m/s (-1 = no change)
             spd = row["p"][1]
             if spd > 0:
@@ -251,12 +264,47 @@ def build_mission(rows):
             )
             break
 
-        if cmd == 177:
-            notes.append(
-                f"Item {row['seq']} DO_JUMP to item {int(row['p'][0])} "
-                f"(repeat {int(row['p'][1])}) is not unrolled; repeated legs are not "
-                "included in the track or timing."
-            )
+        if cmd == 177:  # DO_JUMP: param1 = target item, param2 = repeat count (-1 = forever)
+            target, repeat = int(row["p"][0]), int(row["p"][1])
+            key = row["seq"]
+            if target not in index_of_seq:
+                notes.append(f"Item {key} DO_JUMP to item {target}: there is no item {target}; ignored.")
+                continue
+            if repeat == 0:
+                notes.append(f"Item {key} DO_JUMP to item {target} has repeat 0, so it never jumps.")
+                continue
+            t_index = index_of_seq[target]
+            if t_index >= i:
+                # Forward jump: the items in between are skipped.
+                notes.append(f"Item {key} DO_JUMP forward to item {target}: the items in between are skipped.")
+                i = t_index
+                continue
+            start, end = nav_at_item[t_index], len(nav) - 1
+            if start > end:
+                notes.append(f"Item {key} DO_JUMP to item {target}: no waypoint in the loop; ignored.")
+                continue
+            repeats = 1 if repeat < 0 else repeat
+            if repeat < 0:
+                notes.append(
+                    f"Item {key} DO_JUMP to item {target} repeats forever (a holding pattern): the loop "
+                    f"is drawn once and counted as one repeat, then the track continues as if the "
+                    f"operator sent the aircraft on to the items after the DO_JUMP."
+                )
+            else:
+                notes.append(
+                    f"Item {key} DO_JUMP to item {target}, repeat {repeat}: the loop is drawn once; "
+                    f"mission time, time obstructed and track length include the {repeat} "
+                    f"repeat{'s' if repeat != 1 else ''}."
+                )
+            # The jump leg back to the loop's first waypoint...
+            nav.append(dict(nav[start], cmdName=f"{nav[start]['cmdName']} (DO_JUMP {key})"))
+            # ...and where the track resumes after the repeats.
+            last = nav[end]
+            nav.append(dict(last, cmdName=f"{last['cmdName']} (leaves loop after {repeats} "
+                                          f"repeat{'s' if repeats != 1 else ''})",
+                            loop={"start": start, "end": end, "repeats": repeats, "jump": key}))
+            prev_lat, prev_lon = last["lat"], last["lon"]
+            continue
         elif cmd == 30:
             notes.append(
                 f"Item {row['seq']} CONTINUE_AND_CHANGE_ALT has no position and is ignored."

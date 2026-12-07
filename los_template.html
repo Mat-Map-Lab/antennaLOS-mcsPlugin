@@ -290,7 +290,10 @@ const NAV = [];  // path points: home first, then mission nav items
   NAV.push({ name: 'Home', seq: 0, cmdName: 'HOME', frameLabel: 'Absolute (MSL)', lat: D.home.lat, lon: D.home.lon,
              x: hx, y: hy, altMode: 'msl', alt: D.home.alt, speed: null });
   for (const n of D.nav) {
-    NAV.push(Object.assign({}, n, { name: 'WP ' + n.seq, x: toX(n.lon), y: toY(n.lat) }));
+    const p = Object.assign({}, n, { name: 'WP ' + n.seq, x: toX(n.lon), y: toY(n.lat) });
+    // A DO_JUMP loop's resume point (D.nav indices; NAV has Home first).
+    if (n.loop) p.loop = Object.assign({}, n.loop, { start: n.loop.start + 1, end: n.loop.end + 1 });
+    NAV.push(p);
   }
   for (const n of NAV) {
     n.ground = elev(n.x, n.y);
@@ -301,19 +304,29 @@ const NAV = [];  // path points: home first, then mission nav items
   if (isFinite(NAV[0].ground)) NAV[0].msl = NAV[0].ground;
 })();
 
+// A DO_JUMP loop is drawn once. The track then has a gap: from the end of the jump
+// leg (back at the loop's first waypoint) to the loop's resume point (back at the
+// jump's start), where the time and distance of the repeats are added.
+// TRACK.gap[i] is that loop for the sample just after a gap, else null.
 const TRACK = (function buildTrack() {
   let total = 0;
-  for (let k = 1; k < NAV.length; k++) total += Math.hypot(NAV[k].x - NAV[k - 1].x, NAV[k].y - NAV[k - 1].y);
+  for (let k = 1; k < NAV.length; k++) if (!NAV[k].loop) total += Math.hypot(NAV[k].x - NAV[k - 1].x, NAV[k].y - NAV[k - 1].y);
   const step = Math.max(RAY_STEP, total / 4000, 1);
   // zs: straight legs between waypoints. zf: legs between two terrain-frame
   // waypoints follow the terrain contour (aircraft with terrain following on).
-  const xs = [], ys = [], zs = [], zf = [], ss = [], seg = [], spd = [];
-  xs.push(NAV[0].x); ys.push(NAV[0].y); zs.push(NAV[0].msl); zf.push(NAV[0].msl); ss.push(0); seg.push(0); spd.push(0);
+  const xs = [], ys = [], zs = [], zf = [], ss = [], seg = [], spd = [], gap = [];
+  xs.push(NAV[0].x); ys.push(NAV[0].y); zs.push(NAV[0].msl); zf.push(NAV[0].msl); ss.push(0); seg.push(0); spd.push(0); gap.push(null);
   let followLegs = 0;
   NAV[0].idx = 0;
   let s = 0;
   for (let k = 1; k < NAV.length; k++) {
     const A = NAV[k - 1], B = NAV[k];
+    if (B.loop) {
+      xs.push(B.x); ys.push(B.y); zs.push(B.msl); zf.push(B.msl); ss.push(s); seg.push(k); spd.push(B.speed || 0);
+      gap.push({ a: NAV[B.loop.start].idx, e: NAV[B.loop.end].idx, j: A.idx, r: B.loop.repeats, k });
+      B.idx = xs.length - 1;
+      continue;
+    }
     const L = Math.hypot(B.x - A.x, B.y - A.y);
     const ns = Math.max(1, Math.ceil(L / step));
     const follow = A.altMode === 'agl' && B.altMode === 'agl';
@@ -322,7 +335,7 @@ const TRACK = (function buildTrack() {
       const u = m / ns, x = A.x + (B.x - A.x) * u, y = A.y + (B.y - A.y) * u;
       const z = A.msl + (B.msl - A.msl) * u;
       s += L / ns;
-      xs.push(x); ys.push(y); zs.push(z); ss.push(s); seg.push(k); spd.push(B.speed || 0);
+      xs.push(x); ys.push(y); zs.push(z); ss.push(s); seg.push(k); spd.push(B.speed || 0); gap.push(null);
       zf.push(follow ? elev(x, y) + A.alt + (B.alt - A.alt) * u : z);
     }
     B.idx = xs.length - 1;
@@ -330,8 +343,20 @@ const TRACK = (function buildTrack() {
   const n = xs.length;
   const ground = new Float64Array(n);
   for (let i = 0; i < n; i++) ground[i] = elev(xs[i], ys[i]);
-  return { n, x: xs, y: ys, z: zs, zStraight: zs, zFollow: zf, followLegs, s: ss, seg, spd, ground, total, t: new Float64Array(n) };
+  // Distance flown, with the loops' repeats.
+  const flown = new Float64Array(n);
+  for (let i = 1; i < n; i++) flown[i] = gap[i] ? flown[i - 1] + loopExtra(gap[i], flown) : flown[i - 1] + ss[i] - ss[i - 1];
+  return { n, x: xs, y: ys, z: zs, zStraight: zs, zFollow: zf, followLegs, s: ss, seg, spd, gap, ground, total, flown,
+           t: new Float64Array(n) };
 })();
+// What the repeats of loop L add to a running total X (time, distance...): each repeat
+// flies the jump leg back (e -> j) and the loop again (a -> e); the drawn track holds
+// the loop once and the jump leg once.
+function loopExtra(L, X) {
+  return L.r * (X[L.e] - X[L.a]) + (L.r - 1) * (X[L.j] - X[L.e]);
+}
+const breakAt = (i) => i > 0 && i < TRACK.n && TRACK.gap[i] !== null;
+const HAS_LOOPS = TRACK.gap.some((g) => g !== null);
 const HAS_MISSION_SPEED = TRACK.spd.some((v) => v > 0);
 
 // Stretches of track at or below terrain. The start on the ground at home and
@@ -350,7 +375,9 @@ function findGroundHits() {
     for (let k = i; k <= j; k++) if (TRACK.z[k] - TRACK.ground[k] < TRACK.z[deep] - TRACK.ground[deep]) deep = k;
     const prev = out[out.length - 1];
     const depth = TRACK.ground[deep] - TRACK.z[deep];
-    if (prev && TRACK.s[i] - TRACK.s[prev.i1] <= 200) {
+    let gapBetween = false;
+    if (prev) for (let k = prev.i1 + 1; k <= i; k++) if (TRACK.gap[k]) gapBetween = true;
+    if (prev && !gapBetween && TRACK.s[i] - TRACK.s[prev.i1] <= 200) {
       // Merge with the previous stretch when the track only pops above a crest briefly.
       prev.i1 = j;
       if (depth > prev.depth) { prev.deep = deep; prev.depth = depth; }
@@ -413,14 +440,14 @@ function postLosOverlay() {
   const step = Math.max(1, Math.ceil(TRACK.n / MAP_POINTS));
   const at = (i) => [+toLon(TRACK.x[i]).toFixed(6), +toLat(TRACK.y[i]).toFixed(6)];
   const idx = [];
-  for (let i = 0; i < TRACK.n; i += step) idx.push(i);
+  for (let i = 0; i < TRACK.n; i++) if (i % step === 0 || breakAt(i) || breakAt(i + 1)) idx.push(i);
   if (TRACK.n > 0 && idx[idx.length - 1] !== TRACK.n - 1) idx.push(TRACK.n - 1);
   const features = [];
   let cur = null, st = -1;
   for (const i of idx) {
     const p = at(i);
-    if (A.st[i] !== st) {
-      if (cur) cur.push(p);
+    if (A.st[i] !== st || breakAt(i)) {
+      if (cur && !breakAt(i)) cur.push(p);
       st = A.st[i];
       cur = [p];
       features.push({ type: 'Feature', properties: { stroke: LOS_COLOURS[st], 'stroke-width': 3, status: STATUS_TEXT[st] },
@@ -536,9 +563,37 @@ function computeTimes() {
   const t = TRACK.t;
   t[0] = 0;
   for (let i = 1; i < TRACK.n; i++) {
+    if (TRACK.gap[i]) { t[i] = t[i - 1] + loopExtra(TRACK.gap[i], t); continue; }
     const v = S.useMissionSpeed && TRACK.spd[i] > 0 ? TRACK.spd[i] : S.speed;
     t[i] = t[i - 1] + (TRACK.s[i] - TRACK.s[i - 1]) / Math.max(v, 0.1);
   }
+}
+
+// Calls visit(i, dt) for each track sample in the order the aircraft flies them, with
+// each DO_JUMP loop's repeats played out (the track draws them once). After the drawn
+// loop and jump leg, the repeats are: (loop, jump leg) r-1 times, then the loop.
+function walkFlown(visit) {
+  const t = TRACK.t;
+  function span(from, to) {
+    for (let i = from; i <= to; i++) {
+      const L = TRACK.gap[i];
+      if (L) {  // the resume point sits on the loop's last waypoint: no time of its own
+        for (let r = 1; r < L.r; r++) span(L.a + 1, L.j);
+        span(L.a + 1, L.e);
+      } else visit(i, t[i] - t[i - 1]);
+    }
+  }
+  span(1, TRACK.n - 1);
+}
+
+// Obstructed time and longest continuous obstruction as flown (loops repeated).
+function flownObstruction(st) {
+  let obs = 0, geo = 0, run = 0, longest = 0;
+  walkFlown((i, dt) => {
+    if (st[i] > 0) { obs += dt; run += dt; if (run > longest) longest = run; } else run = 0;
+    if (st[i] === 2) geo += dt;
+  });
+  return { obs, geo, longest };
 }
 
 function analyze() {
@@ -554,14 +609,15 @@ function analyze() {
   }
   const t = TRACK.t;
   const bound = (i) => (i <= 0 ? t[0] : i >= n ? t[n - 1] : (t[i - 1] + t[i]) / 2);
+  // Runs stop at a loop's gap: the time there is the repeats, not one stretch of track.
   function runs(pred) {
     const out = [];
     let i = 0;
     while (i < n) {
       if (!pred(i)) { i++; continue; }
       let j = i;
-      while (j + 1 < n && pred(j + 1)) j++;
-      const t0 = bound(i), t1 = bound(j + 1);
+      while (j + 1 < n && pred(j + 1) && !breakAt(j + 1)) j++;
+      const t0 = breakAt(i) ? t[i] : bound(i), t1 = breakAt(j + 1) ? t[j] : bound(j + 1);
       let w = i;
       for (let k = i; k <= j; k++) if (crit[k] < crit[w]) w = k;
       out.push({ i0: i, i1: j, t0, t1, dur: t1 - t0, worst: w });
@@ -569,8 +625,10 @@ function analyze() {
     }
     return out;
   }
-  const obs = runs((i) => st[i] > 0);
-  const geoBlocked = runs((i) => st[i] === 2);
+  // A loop's resume point repeats its last waypoint, so it starts no interval of its own.
+  const obs = runs((i) => st[i] > 0 && !TRACK.gap[i]);
+  const geoBlocked = runs((i) => st[i] === 2 && !TRACK.gap[i]);
+  const flown = HAS_LOOPS ? flownObstruction(st) : null;
   const navRes = NAV.map((p) => {
     const r = rayCheck(G, p.x, p.y, p.msl, P);
     return Object.assign(r, { st: statusOf(r) });
@@ -578,9 +636,10 @@ function analyze() {
   A = {
     P, geo, crit, st, rng, obs, navRes,
     totalTime: t[n - 1],
-    obsTime: obs.reduce((a, r) => a + r.dur, 0),
-    geoTime: geoBlocked.reduce((a, r) => a + r.dur, 0),
-    longest: obs.reduce((a, r) => Math.max(a, r.dur), 0),
+    obsTime: flown ? flown.obs : obs.reduce((a, r) => a + r.dur, 0),
+    geoTime: flown ? flown.geo : geoBlocked.reduce((a, r) => a + r.dur, 0),
+    // With loops, an obstruction can run on from the jump leg into the next lap.
+    longest: flown ? flown.longest : obs.reduce((a, r) => Math.max(a, r.dur), 0),
     maxRange: rng.reduce((a, v) => Math.max(a, v), 0),
   };
 }
@@ -588,7 +647,19 @@ function analyze() {
 function segLabel(i) {
   const k = TRACK.seg[i];
   if (k === 0) return 'Home';
+  if (NAV[k].loop) return NAV[k].name + ' (leaves loop)';
   return NAV[k - 1].name + ' → ' + NAV[k].name;
+}
+
+// How many times the aircraft flies track sample i (loops are drawn once).
+function passes(i) {
+  let m = 1;
+  for (const L of TRACK.gap) {
+    if (!L) continue;
+    if (i > L.a && i <= L.e) m *= L.r + 1;
+    else if (i > L.e && i <= L.j) m *= L.r;
+  }
+  return m;
 }
 
 // ------------------------------------------------------------------
@@ -669,9 +740,9 @@ function build3dTraces() {
   while (i < n) {
     const s = A ? A.st[i] : 0;
     let j = i;
-    while (j + 1 < n && (A ? A.st[j + 1] : 0) === s) j++;
+    while (j + 1 < n && (A ? A.st[j + 1] : 0) === s && !breakAt(j + 1)) j++;
     const T3 = tr[s];
-    const start = Math.max(0, i - 1);  // overlap one sample so runs join
+    const start = breakAt(i) ? i : Math.max(0, i - 1);  // overlap one sample so runs join
     for (let k = start; k <= j; k++) {
       const p = P(TRACK.x[k], TRACK.y[k], TRACK.z[k]);
       T3.x.push(p[0]); T3.y.push(p[1]); T3.z.push(p[2]); T3.cd.push(k); T3.text.push(hover(k));
@@ -817,7 +888,8 @@ function renderMargin() {
   if (!A) { Plotly.purge(el); el._losClick = false; return; }
   const au = ALT_U[S.altU];
   const tmin = Array.from(TRACK.t, (v) => v / 60);
-  const cap = (v) => (isFinite(v) ? v / au : null);
+  // null at a loop's gap, so the lines don't join across the repeats
+  const cap = (v, i) => (isFinite(v) && !breakAt(i) ? v / au : null);
   const traces = [{
     type: 'scatter', mode: 'lines', name: A.P.fresnel ? 'Fresnel clearance' : 'LOS clearance',
     x: tmin, y: Array.from(A.crit, cap), line: { color: pal().blue, width: 1.6 },
@@ -829,13 +901,21 @@ function renderMargin() {
       line: { color: '#8a94a6', width: 1, dash: 'dot' }, hoverinfo: 'skip' });
   }
   traces.push({ type: 'scatter', mode: 'lines', name: 'Aircraft AGL', x: tmin,
-    y: TRACK.z.map((z, i) => (z - TRACK.ground[i]) / au), line: { color: '#9c6ade', width: 1 }, visible: 'legendonly',
+    y: TRACK.z.map((z, i) => (breakAt(i) ? null : (z - TRACK.ground[i]) / au)), line: { color: '#9c6ade', width: 1 }, visible: 'legendonly',
     hovertemplate: 'AGL %{y:.0f} ' + S.altU + '<extra></extra>' });
   const shapes = A.obs.map((r) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: r.t0 / 60, x1: Math.max(r.t1, r.t0 + 0.5) / 60,
     y0: 0, y1: 1, fillcolor: pal().obs, line: { width: 0 } }));
   shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: pal().red, width: 1 } });
   const every = Math.max(1, Math.ceil(NAV.length / 30));
   const ann = [];
+  // The time of each DO_JUMP loop's repeats (drawn once on the track).
+  TRACK.gap.forEach((L, i) => {
+    if (!L) return;
+    const x0 = TRACK.t[i - 1] / 60, x1 = TRACK.t[i] / 60;
+    shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0, x1, y0: 0, y1: 1, fillcolor: pal().wpLine, opacity: 0.25, line: { width: 0 } });
+    ann.push({ x: (x0 + x1) / 2, y: 0.5, xref: 'x', yref: 'paper', showarrow: false, font: { size: 11, color: pal().wpText },
+      text: 'Loop ' + NAV[NAV[L.k].loop.start].name + '–' + NAV[NAV[L.k].loop.end].seq + '<br>repeated ' + L.r + '×' });
+  });
   NAV.forEach((p, k) => {
     if (k === 0) return;
     const x = TRACK.t[p.idx] / 60;
@@ -949,7 +1029,7 @@ function renderSummary() {
   const card = (k, v, cls) => '<div class="card ' + (cls || '') + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
   c.innerHTML =
     card('Mission time at cruise', fTime(A.totalTime)) +
-    card('Track length', fDist(TRACK.total, 1) + ' ' + S.distU) +
+    card('Track length', fDist(TRACK.flown[TRACK.n - 1], 1) + ' ' + S.distU) +
     card('Time obstructed', fTime(A.obsTime) + ' <span class="sub">(' + pct.toFixed(1) + '%)</span>', A.obsTime > 0 ? 'bad' : 'ok') +
     (A.P.fresnel ? card('Time terrain blocks LOS', fTime(A.geoTime), A.geoTime > 0 ? 'bad' : 'ok') : '') +
     card('Longest obstruction', A.longest > 0 ? fDur(A.longest) : 'none', A.longest > 0 ? 'bad' : 'ok') +
@@ -969,8 +1049,10 @@ function renderIntervals() {
   A.obs.forEach((r, k) => {
     const w = r.worst;
     const sel = selected && selected.kind === 'track' && selected.i === w ? ' class="sel"' : '';
+    const m = passes(r.i0);
     h += '<tr data-track="' + w + '"' + sel + '><td>' + (k + 1) + '</td><td>' + fTime(r.t0) + '</td><td>' + fTime(r.t1) + '</td><td><b>' +
-      fDur(r.dur) + '</b></td><td class="l">' + esc(segLabel(r.i0)) + '</td><td class="l">' + esc(segLabel(r.i1)) + '</td><td>' +
+      fDur(r.dur) + '</b>' + (m > 1 ? ' <span class="sub" title="In a DO_JUMP loop: flown ' + m + ' times, drawn once">×' + m + '</span>' : '') +
+      '</td><td class="l">' + esc(segLabel(r.i0)) + '</td><td class="l">' + esc(segLabel(r.i1)) + '</td><td>' +
       fDist(TRACK.s[r.i1] - TRACK.s[r.i0]) + '</td><td>' + fAlt(A.crit[w]) + '</td><td class="l"><span class="pill s' + A.st[w] + '">' +
       STATUS_TEXT[A.st[w]] + '</span></td></tr>';
   });

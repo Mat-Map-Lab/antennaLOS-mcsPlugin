@@ -12,8 +12,10 @@ any browser. See [Standalone use](#standalone-use).
 ![3D terrain view for samples/sample_mission.waypoints: the track is green where the antenna has line of sight and red where the hill blocks it](docs/sample_mission_terrain.png)
 
 *`samples/sample_mission.waypoints` with the antenna at home: the track is green where the
-antenna can see the aircraft and red where the hill blocks the line of sight (around WP 4 to 6,
-and approaching WP 8).*
+antenna can see the aircraft and red where the hill blocks the line of sight. Item 9 is a DO_JUMP
+back to WP 4 (repeat 1): the loop and the jump leg from WP 8 to WP 4 are drawn once, and the
+mission time counts both passes before WP 10. The magenta ✕ marks show where the track goes below
+the terrain.*
 
 ## Installing in MCS
 
@@ -94,7 +96,14 @@ These can be changed in the page without re-running:
 - Straight legs at constant ground speed; no wind, turns, loiter circles or climb-rate limits.
 - Mission altitudes follow their frame: absolute, relative to home, or above terrain at the
   waypoint. Every leg is a straight line between waypoints, unless Terrain follow enabled is checked.
-- DO_JUMP is not unrolled. RTL is drawn at the previous waypoint's altitude.
+- DO_JUMP loops are drawn once: the loop, the jump leg back to its target, then the items after
+  the DO_JUMP. Mission time, time obstructed, longest obstruction and track length count every
+  repeat, as ArduPilot flies them (an inner loop repeats again on each pass of an outer loop). The
+  clearance chart shows the repeats as a shaded band, and obstruction intervals inside a loop are
+  marked with how many times they are flown (×N). Repeat 0 never jumps. Repeat -1 (forever) is
+  usually a holding pattern that the operator ends by sending the aircraft on, so it counts as one
+  repeat.
+- RTL is drawn at the previous waypoint's altitude.
 - SRTM is bare-earth terrain only (~30 m): no buildings or trees.
 
 ## Standalone use
