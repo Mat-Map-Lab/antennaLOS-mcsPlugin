@@ -71,6 +71,16 @@
   #groundBanner ul { margin: 6px 0 0; padding-left: 20px; }
   #groundBanner li { cursor: pointer; margin: 2px 0; }
   #groundBanner li:hover { text-decoration: underline; }
+  #groundBanner.warn { background: #f5c400; color: #1d2330; }
+  #groundBanner .dot, .mark { display: inline-block; width: 15px; height: 15px; line-height: 15px; border-radius: 50%;
+    text-align: center; font-size: 11px; font-weight: 700; color: #fff; vertical-align: middle; }
+  #groundBanner .dot { margin-right: 6px; border: 1px solid #fff; }
+  #groundBanner .dot.danger, .mark.danger { background: #d42a2a; }
+  #groundBanner .dot.warn, .mark.warn { background: #f5c400; color: #1d2330; }
+  #groundBanner.warn .dot { border-color: #1d2330; }
+  .mark { cursor: help; }
+  .stop { display: inline-block; width: 14px; height: 14px; line-height: 14px; border-radius: 50%; text-align: center;
+    font-size: 10px; font-style: italic; font-weight: 700; background: var(--accent); color: #fff; margin-left: 4px; cursor: help; }
   td.neg { color: var(--badtext); font-weight: 700; }
   #pickHint { display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
               background: var(--accent); color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 13px; }
@@ -111,6 +121,11 @@ try { if (localStorage.getItem('antennaLOS:theme') === 'dark') document.document
   <label class="f" for="speed">Cruise speed (ground speed, no wind)</label>
   <div class="row"><input id="speed" type="number" step="1" min="1"><select class="u" id="speedU"></select></div>
   <label class="chk" id="missionSpeedRow"><input type="checkbox" id="missionSpeed"> Use DO_CHANGE_SPEED from mission</label>
+
+  <h3>Terrain check</h3>
+  <label class="f" for="caution">Caution distance (closer to the terrain is marked yellow)</label>
+  <div class="row"><input id="caution" type="number" step="10" min="0"><span id="cautionU" style="flex:0 0 40px"></span></div>
+  <div class="info" id="vehicleInfo"></div>
 
   <h3>Obstruction criterion</h3>
   <select id="crit">
@@ -282,17 +297,49 @@ function elev(x, y) {
 }
 
 // ------------------------------------------------------------------
-// Flight track (independent of GCS / criterion)
+// The route as flown (independent of GCS / criterion)
 // ------------------------------------------------------------------
+// Matches MCS's terrain check (MCS: src/mission/terrainLegs.ts, groundCheck.ts, spline.ts): loiter
+// circles at the radius flown, a plane's exit tangents, a copter's spline curves, and the leg home
+// after RETURN_TO_LAUNCH. A .waypoints file doesn't say which vehicle flies it or hold its
+// parameters: they come from the run's settings (D.defaults), with the firmware's defaults.
+const DEF = D.defaults;
+const CMD = { WP: 16, LOITER_UNLIM: 17, LOITER_TURNS: 18, LOITER_TIME: 19, RTL: 20, LAND: 21, TAKEOFF: 22,
+  LOITER_TO_ALT: 31, SPLINE: 82, VTOL_TAKEOFF: 84, VTOL_LAND: 85 };
+/** Their legs leave or reach the ground on purpose. */
+const GROUND_ENDS = new Set([CMD.LAND, CMD.TAKEOFF, CMD.VTOL_TAKEOFF, CMD.VTOL_LAND]);
+const TAKEOFFS = new Set([CMD.TAKEOFF, CMD.VTOL_TAKEOFF]);
+const num0 = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+const VEH = {
+  copter: DEF.vehicle === 'copter',
+  why: DEF.vehicleWhy || '',
+  loiterRad: num0(DEF.loiterRadM, 60),          // ArduPlane WP_LOITER_RAD
+  planeRtlAlt: num0(DEF.planeRtlAltM, 100),     // ArduPlane ALT_HOLD_RTL (m above home; < 0: keep altitude)
+  copterRtlAlt: num0(DEF.copterRtlAltM, 15),    // ArduCopter RTL_ALT_M
+  climbMin: num0(DEF.rtlClimbMinM, 0),          // ArduCopter RTL_CLIMB_MIN_M
+  coneSlope: num0(DEF.rtlConeSlope, 3),         // ArduCopter RTL_CONE_SLOPE
+};
+VEH.name = VEH.copter ? 'Copter' : 'Plane';
+/** ArduPlane's loiter radius when WP_LOITER_RAD is 1 m or less; its ALT_SLOPE_MIN default. */
+const PLANE_LOITER_DEFAULT = 60;
+const ALT_SLOPE_MIN = 15;
+/** ArduCopter: the lowest RTL altitude, and the least cone slope it uses. */
+const RTL_ALT_MIN = 0.3, RTL_MIN_CONE_SLOPE = 0.5;
+// Relative altitudes are above the file's home altitude (as antenna_los.py resolved them).
+const HOME_ALT = D.home.alt;
+
 const NAV = [];  // path points: home first, then mission nav items
 (function buildNav() {
   const hx = toX(D.home.lon), hy = toY(D.home.lat);
   NAV.push({ name: 'Home', seq: 0, cmdName: 'HOME', frameLabel: 'Absolute (MSL)', lat: D.home.lat, lon: D.home.lon,
-             x: hx, y: hy, altMode: 'msl', alt: D.home.alt, speed: null });
+             x: hx, y: hy, altMode: 'msl', alt: D.home.alt, speed: null, p: [0, 0, 0, 0], real: true });
   for (const n of D.nav) {
-    const p = Object.assign({}, n, { name: 'WP ' + n.seq, x: toX(n.lon), y: toY(n.lat) });
-    // A DO_JUMP loop's resume point (D.nav indices; NAV has Home first).
+    const p = Object.assign({}, n, { name: (n.cmd === CMD.RTL ? 'RTL ' : 'WP ') + n.seq, x: toX(n.lon), y: toY(n.lat) });
+    // A DO_JUMP loop's resume point, and the jump leg's copy of its target (D.nav indices; NAV has Home first).
     if (n.loop) p.loop = Object.assign({}, n.loop, { start: n.loop.start + 1, end: n.loop.end + 1 });
+    if (n.jump) p.jump = { of: n.jump.of, target: n.jump.target + 1 };
+    p.real = !n.loop && !n.jump;
+    p.p = n.p || [0, 0, 0, 0];
     NAV.push(p);
   }
   for (const n of NAV) {
@@ -303,42 +350,353 @@ const NAV = [];  // path points: home first, then mission nav items
   // differ slightly from SRTM).
   if (isFinite(NAV[0].ground)) NAV[0].msl = NAV[0].ground;
 })();
+/** The mission item a path point stands for (a jump leg: its target; a loop's resume: its last). */
+const realOf = (k) => (NAV[k].jump ? NAV[k].jump.target : NAV[k].loop ? NAV[k].loop.end : k);
+// The next item in list order after each real one (not a RETURN_TO_LAUNCH): an exit tangent aims at it.
+const NEXT_REAL = (function () {
+  const out = new Map();
+  let after = null;
+  for (let k = NAV.length - 1; k > 0; k--) {
+    if (!NAV[k].real) continue;
+    out.set(k, after);
+    if (NAV[k].cmd !== CMD.RTL) after = k;
+  }
+  return out;
+})();
 
-// A DO_JUMP loop is drawn once. The track then has a gap: from the end of the jump
-// leg (back at the loop's first waypoint) to the loop's resume point (back at the
-// jump's start), where the time and distance of the repeats are added.
-// TRACK.gap[i] is that loop for the sample just after a gap, else null.
-const TRACK = (function buildTrack() {
-  let total = 0;
-  for (let k = 1; k < NAV.length; k++) if (!NAV[k].loop) total += Math.hypot(NAV[k].x - NAV[k - 1].x, NAV[k].y - NAV[k - 1].y);
-  const step = Math.max(RAY_STEP, total / 4000, 1);
-  // zs: straight legs between waypoints. zf: legs between two terrain-frame
-  // waypoints follow the terrain contour (aircraft with terrain following on).
-  const xs = [], ys = [], zs = [], zf = [], ss = [], seg = [], spd = [], gap = [];
-  xs.push(NAV[0].x); ys.push(NAV[0].y); zs.push(NAV[0].msl); zf.push(NAV[0].msl); ss.push(0); seg.push(0); spd.push(0); gap.push(null);
-  let followLegs = 0;
-  NAV[0].idx = 0;
-  let s = 0;
-  for (let k = 1; k < NAV.length; k++) {
-    const A = NAV[k - 1], B = NAV[k];
+/** A loiter's circle as the vehicle flies it, or null. Plane (ArduPlane update_loiter): LOITER_UNLIM,
+ *  LOITER_TURNS (radius param3), LOITER_TO_ALT (param2); a radius of 1 m or less, and every
+ *  LOITER_TIME, flies WP_LOITER_RAD (counter-clockwise when the item's radius or WP_LOITER_RAD is
+ *  negative); exit tangent: param4. Copter: only LOITER_TURNS circles (its radius, param3); the
+ *  other loiters hold at the point. */
+function loiterOf(k) {
+  const p = NAV[realOf(k)];
+  if (!p || p.altMode === 'rtl' || !p.p) return null;
+  const v = p.p;
+  let value, param = false;
+  if (VEH.copter) {
+    if (p.cmd !== CMD.LOITER_TURNS) return null;
+    value = v[2];
+  } else {
+    if (p.cmd === CMD.LOITER_UNLIM || p.cmd === CMD.LOITER_TURNS || p.cmd === CMD.LOITER_TIME) value = v[2];
+    else if (p.cmd === CMD.LOITER_TO_ALT) value = v[1];
+    else return null;
+    param = p.cmd === CMD.LOITER_TIME || Math.abs(value) <= 1;
+  }
+  let r = Math.abs(value), ccw = value < 0;
+  if (param) {
+    const w = VEH.loiterRad;
+    r = Math.abs(w) <= 1 ? PLANE_LOITER_DEFAULT : Math.abs(w);
+    ccw = value < 0 || w < 0;
+  }
+  if (!(r > 0 && isFinite(r))) return null;
+  const exit = !VEH.copter && (p.cmd === CMD.LOITER_TURNS || p.cmd === CMD.LOITER_TIME || p.cmd === CMD.LOITER_TO_ALT) && v[3] !== 0;
+  return { cx: p.x, cy: p.y, r, ccw, param, exit, real: realOf(k) };
+}
+/** Bearing (radians clockwise from north) from (x0, y0) to (x1, y1), and the point r from c on one. */
+const bearingTo = (x0, y0, x1, y1) => Math.atan2(x1 - x0, y1 - y0);
+const onCircle = (c, b) => ({ x: c.cx + c.r * Math.sin(b), y: c.cy + c.r * Math.cos(b) });
+/** Where an exit tangent leaves the circle toward the next item (null: none, or it is inside). */
+function exitPoint(c) {
+  const n = NEXT_REAL.get(c.real);
+  if (n == null) return null;
+  const q = NAV[n], d = Math.hypot(q.x - c.cx, q.y - c.cy);
+  if (!(d > c.r)) return null;
+  const a = Math.acos(c.r / d), to = bearingTo(c.cx, c.cy, q.x, q.y);
+  const b = c.ccw ? to + a : to - a;
+  return Object.assign(onCircle(c, b), { bearing: b });
+}
+
+/** Whether the vehicle flies through an item without stopping (spline ends). */
+const flownThrough = (p) => !!p && (p.cmd === CMD.WP || p.cmd === CMD.SPLINE) && !(p.p && p.p[0] > 0);
+/** The curve a copter flies to a spline waypoint (MCS spline.ts, after ArduCopter's AC_WPNav /
+ *  SplineCurve): a cubic Hermite curve whose end vectors follow the legs before and after; null
+ *  when ends[k] isn't a spline. Points in local x / y meters. */
+function splineCurve(ends, k) {
+  const b = ends[k], a = ends[k - 1];
+  if (!b || !b.spline || !a) return null;
+  const en = (p) => [p.x - a.x, p.y - a.y];
+  const sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
+  const B = en(b), len = Math.hypot(B[0], B[1]);
+  if (len < 1) return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+  const none = [0, 0];
+  const same = (p, q) => !!p.terrain === !!q.terrain;
+  const endVec = (j) => {
+    const next = ends[j + 1];
+    if (!next || !ends[j].through || !same(ends[j], next)) return none;
+    return sub(en(next), en(next.spline ? ends[j - 1] : ends[j]));
+  };
+  const before = ends[k - 2];
+  const v0 = !before || !a.through || !same(a, b) ? none : a.spline ? endVec(k - 1) : sub(none, en(before));
+  const v1 = endVec(k);
+  const sum = Math.hypot(v0[0], v0[1]) + Math.hypot(v1[0], v1[1]);
+  const scale = sum > 4 * len ? (4 * len) / sum : 1;
+  const FINE = 1024, STEPS = 64, fine = [], dist = [0];
+  for (let s = 0; s <= FINE; s++) {
+    const u = s / FINE, u2 = u * u, u3 = u2 * u;
+    const h10 = (u3 - 2 * u2 + u) * scale, h01 = -2 * u3 + 3 * u2, h11 = (u3 - u2) * scale;
+    fine.push([h10 * v0[0] + h01 * B[0] + h11 * v1[0], h10 * v0[1] + h01 * B[1] + h11 * v1[1]]);
+    if (s) dist.push(dist[s - 1] + Math.hypot(fine[s][0] - fine[s - 1][0], fine[s][1] - fine[s - 1][1]));
+  }
+  const out = [];
+  for (let s = 0, j = 0; s <= STEPS; s++) {
+    const at = (dist[FINE] * s) / STEPS;
+    while (j < FINE - 1 && dist[j + 1] < at) j++;
+    const f = dist[j + 1] > dist[j] ? (at - dist[j]) / (dist[j + 1] - dist[j]) : 0;
+    out.push({ x: a.x + fine[j][0] + (fine[j + 1][0] - fine[j][0]) * f, y: a.y + fine[j][1] + (fine[j + 1][1] - fine[j][1]) * f });
+  }
+  out[0] = { x: a.x, y: a.y };
+  out[STEPS] = { x: b.x, y: b.y };
+  return out;
+}
+const SPLINE_STOP_NOTE = 'The copter stops here: the altitude frame changes between terrain and not, and ArduCopter ' +
+  "can't fly a spline through that change. To fly through, use terrain on both sides, or absolute / relative on both.";
+/** The items where a copter stops on its spline path for a change between terrain and other frames. */
+const SPLINE_STOPS = (function () {
+  const out = new Set();
+  if (!VEH.copter) return out;
+  const list = [];
+  for (let k = 1; k < NAV.length; k++) if (NAV[k].real && NAV[k].cmd !== CMD.RTL) list.push(k);
+  for (let i = 0; i + 1 < list.length; i++) {
+    const it = NAV[list[i]], next = NAV[list[i + 1]];
+    if (!flownThrough(it) || (it.cmd !== CMD.SPLINE && next.cmd !== CMD.SPLINE)) continue;
+    if ((it.altMode === 'agl') !== (next.altMode === 'agl')) out.add(list[i]);
+  }
+  return out;
+})();
+
+/** The mission's visits in the order flown (MCS terrainLegs.flownVisits): `seq` holds NAV indices.
+ *  A visit flies from where the item before was left (`a`) to the item (`b`: on its loiter circle,
+ *  if it has one); `leave` is where the next one starts (an exit tangent's point, else where the
+ *  circle was reached: once round). A loop's resume point (drawn track only) is a gap. */
+function planVisits(seq, flown) {
+  const out = [];
+  const leaveOf = new Map();
+  let prev = { k: 0, x: NAV[0].x, y: NAV[0].y, circle: null };
+  for (const k of seq) {
+    const B = NAV[k];
     if (B.loop) {
-      xs.push(B.x); ys.push(B.y); zs.push(B.msl); zf.push(B.msl); ss.push(s); seg.push(k); spd.push(B.speed || 0);
-      gap.push({ a: NAV[B.loop.start].idx, e: NAV[B.loop.end].idx, j: A.idx, r: B.loop.repeats, k });
-      B.idx = xs.length - 1;
+      const at = leaveOf.get(B.loop.end) || { x: B.x, y: B.y };
+      out.push({ k, gap: true, fromK: prev.k, a: { x: prev.x, y: prev.y }, b: at, leave: at, endK: B.loop.end });
+      leaveOf.set(k, at);
+      prev = { k: B.loop.end, x: at.x, y: at.y, circle: null };
       continue;
     }
-    const L = Math.hypot(B.x - A.x, B.y - A.y);
-    const ns = Math.max(1, Math.ceil(L / step));
-    const follow = A.altMode === 'agl' && B.altMode === 'agl';
-    if (follow && L > 1) followLegs++;
-    for (let m = 1; m <= ns; m++) {
-      const u = m / ns, x = A.x + (B.x - A.x) * u, y = A.y + (B.y - A.y) * u;
-      const z = A.msl + (B.msl - A.msl) * u;
-      s += L / ns;
-      xs.push(x); ys.push(y); zs.push(z); ss.push(s); seg.push(k); spd.push(B.speed || 0); gap.push(null);
-      zf.push(follow ? elev(x, y) + A.alt + (B.alt - A.alt) * u : z);
+    if (B.altMode === 'rtl') {
+      const home = { x: NAV[0].x, y: NAV[0].y };
+      out.push({ k, rtl: true, real: k, fromK: prev.k, a: { x: prev.x, y: prev.y }, b: home, leave: home, fromCircle: prev.circle });
+      break;  // nothing after a RETURN_TO_LAUNCH is flown
     }
+    // Flown: a jump back to the item it is at flies nothing.
+    if (flown && B.jump && realOf(prev.k) === B.jump.target) continue;
+    const c = loiterOf(k);
+    let b = { x: B.x, y: B.y }, circle = null;
+    if (c) {
+      const bearing = Math.hypot(prev.x - c.cx, prev.y - c.cy) > 1 ? bearingTo(c.cx, c.cy, prev.x, prev.y) : 0;
+      b = onCircle(c, bearing);
+      const ex = c.exit ? exitPoint(c) : null;
+      circle = Object.assign({}, c, { bearing, exit: ex });
+    }
+    const leave = circle && circle.exit ? { x: circle.exit.x, y: circle.exit.y } : b;
+    out.push({ k, real: realOf(k), fromK: prev.k, a: { x: prev.x, y: prev.y }, b, leave, circle, jump: !!B.jump, fromCircle: prev.circle });
+    leaveOf.set(k, leave);
+    prev = { k, x: leave.x, y: leave.y, circle };
+  }
+  // A copter's spline waypoints: the leg to each is a curve, aimed on toward the leg after it.
+  if (VEH.copter) {
+    const near = (p, q) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) < 0.01;
+    const isSpline = (v) => !!v && !v.gap && !v.rtl && NAV[v.k].cmd === CMD.SPLINE;
+    const before = (i) => {
+      const p = out[i - 1];
+      if (!p) return null;
+      return p.gap ? out.find((v) => v.k === p.endK && !v.gap) || null : p;
+    };
+    const after = (i) => {
+      const n = out[i + 1];
+      if (n && n.gap && out[i].jump) return out.find((v) => v.k === NAV[out[i].k].jump.target + 1 && !v.gap) || null;
+      return n && !n.gap ? n : null;
+    };
+    const joined = (p, v) => !!p && !!v && !v.rtl && near(v.a, p.leave);
+    const agl = (k) => NAV[k].altMode === 'agl';
+    const end = (pt, spline, through, terrain) => ({ x: pt.x, y: pt.y, spline, through, terrain });
+    out.forEach((v, i) => {
+      if (!isSpline(v)) return;
+      const P = before(i), N = after(i), jp = joined(P, v);
+      const ends = [];
+      if (jp) ends.push(end(P.a, false, false, agl(P.fromK)));
+      ends.push(end(v.a, jp && isSpline(P), flownThrough(NAV[v.fromK]) && v.fromK !== 0, agl(v.fromK)));
+      ends.push(end(v.b, true, flownThrough(NAV[v.k]) && !(N && N.rtl), agl(v.k)));
+      if (joined(v, N)) ends.push(end(N.b, isSpline(N), false, agl(N.k)));
+      const curve = splineCurve(ends, jp ? 2 : 1);
+      if (curve) v.curve = curve;
+    });
+  }
+  return out;
+}
+
+/** The order the mission is flown in, as MCS walks it: each DO_JUMP taken once (its loop flown a
+ *  second time, any jump inside it passed), so every leg flown is in it at least once. */
+function flownSeq() {
+  const seq = [];
+  const run = (from, to, replay) => {
+    for (let k = from; k <= to; k++) {
+      const p = NAV[k];
+      if (p.loop) { if (!replay) run(p.loop.start + 1, p.loop.end, true); continue; }
+      if (p.jump && replay) { if (NAV[k + 1] && NAV[k + 1].loop) k++; continue; }
+      seq.push(k);
+    }
+  };
+  run(1, NAV.length - 1, false);
+  return seq;
+}
+
+/** Points along a polyline about every `step` m, both ends exactly; `s` along it. */
+function resample(poly, step) {
+  const len = [0];
+  for (let i = 1; i < poly.length; i++) len.push(len[i - 1] + Math.hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y));
+  const total = len[len.length - 1];
+  const n = Math.max(1, Math.ceil(total / step));
+  const pts = [], s = [];
+  for (let k = 0, j = 0; k <= n; k++) {
+    const at = (total * k) / n;
+    while (j < poly.length - 2 && len[j + 1] < at) j++;
+    const q = poly[Math.min(j + 1, poly.length - 1)], p = poly[j];
+    const f = len[j + 1] > len[j] ? (at - len[j]) / (len[j + 1] - len[j]) : 0;
+    pts.push({ x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f });
+    s.push(at);
+  }
+  return { pts, s, len: total };
+}
+/** Points round a circle from `from` (radians clockwise from north) through `sweep` (negative:
+ *  counter-clockwise), about every `step` m, both ends included. */
+function arcPts(c, from, sweep, step, minN = 8) {
+  const len = Math.abs(sweep) * c.r;
+  const n = Math.max(minN, Math.ceil(len / step));
+  const pts = [], s = [];
+  for (let k = 0; k <= n; k++) { pts.push(onCircle(c, from + (sweep * k) / n)); s.push((len * k) / n); }
+  return { pts, s, len };
+}
+/** The arc a loiter is drawn with: once round from where it is reached, then on to its exit point. */
+function loiterSweep(c) {
+  const dir = c.ccw ? -1 : 1;
+  let extra = 0;
+  if (c.exit) extra = (((dir * (c.exit.bearing - c.bearing)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  return dir * (2 * Math.PI + extra);
+}
+
+/** The altitude (m MSL) where item k is left, at point pt: with terrain following, a terrain-frame
+ *  item's height above the ground there. */
+function leaveZ(k, pt, follow) {
+  const p = NAV[k];
+  if (k === 0) return NAV[0].msl;
+  if (follow && p.altMode === 'agl') {
+    const g = elev(pt.x, pt.y);
+    if (isFinite(g)) return g + p.alt;
+  }
+  return p.msl;
+}
+/** A visit's leg: its points and the altitude flown at each, straight (zs) and with terrain
+ *  following (zf). A leg to a LOITER_TO_ALT or a VTOL_LAND keeps the altitude it starts at; a leg
+ *  to a terrain-frame waypoint follows the ground (zf), its height above it blending from the
+ *  start's to the waypoint's (ArduPlane set_offset_altitude_location); the rest are straight. The
+ *  leg home after RETURN_TO_LAUNCH: see rtlZ. `pre` / `post`: a vertical climb before it (copter
+ *  RTL) or descent after it (VTOL_LAND), drawn but not checked. */
+function sampleVisit(v, step) {
+  const r = v.curve ? resample(v.curve, step) : resample([v.a, v.b], step);
+  const n = r.pts.length - 1, L = r.len;
+  const u = (i) => (L > 0 ? r.s[i] / L : 1);
+  const B = NAV[v.k];
+  const mode = (follow) => {
+    const zA = leaveZ(v.fromK, v.a, follow);
+    if (v.rtl) return rtlZ(v, zA);
+    if (B.cmd === CMD.LOITER_TO_ALT || B.cmd === CMD.VTOL_LAND) return { z: r.pts.map(() => zA), post: B.cmd === CMD.VTOL_LAND ? B.msl : null };
+    if (follow && B.altMode === 'agl') {
+      const g0 = elev(v.a.x, v.a.y);
+      if (isFinite(g0)) {
+        const aglA = zA - g0;
+        return { z: r.pts.map((q, i) => { const g = elev(q.x, q.y); return (isFinite(g) ? g : B.ground) + aglA + (B.alt - aglA) * u(i); }) };
+      }
+    }
+    return { z: r.pts.map((_, i) => zA + (B.msl - zA) * u(i)) };
+  };
+  const ms = mode(false), mf = mode(true);
+  return { pts: r.pts, s: r.s, len: L, zs: ms.z, zf: mf.z, preS: ms.pre, preF: mf.pre, postS: ms.post, postF: mf.post };
+  function rtlZ(v, zA) {
+    const z = (h) => ({ z: r.pts.map(() => h) });
+    if (!VEH.copter) {
+      // ArduPlane: to ALT_HOLD_RTL above home on the way, or at the altitude it has when that is < 0.
+      if (VEH.planeRtlAlt < 0) return z(zA);
+      const zB = HOME_ALT + VEH.planeRtlAlt;
+      return { z: r.pts.map((_, i) => zA + (zB - zA) * u(i)) };
+    }
+    // ArduCopter: climbs first to the highest of RTL_ALT_M and its own altitude plus RTL_CLIMB_MIN_M,
+    // capped near home by RTL_CONE_SLOPE (never below its own), then flies home level.
+    const cur = zA - HOME_ALT;
+    const least = Math.max(RTL_ALT_MIN, cur + Math.max(0, VEH.climbMin));
+    let alt = Math.max(VEH.copterRtlAlt, least);
+    if (VEH.coneSlope >= RTL_MIN_CONE_SLOPE) alt = Math.min(alt, Math.max(L * VEH.coneSlope, least));
+    alt = Math.max(alt, cur);
+    return { z: r.pts.map(() => HOME_ALT + alt), pre: alt > cur + 0.01 ? zA : null };
+  }
+}
+
+// The drawn track. A DO_JUMP loop is drawn once. The track then has a gap: from the end of the jump
+// leg (back at the loop's first waypoint) to the loop's resume point (where the loop's last item is
+// left), where the time and distance of the repeats are added. TRACK.gap[i] is that loop for the
+// sample just after a gap, else null. Loiter circles are drawn once round (TRACK.circ).
+const DRAWN = planVisits(NAV.map((_, k) => k).slice(1), false);
+const TRACK = (function buildTrack() {
+  let total = 0;
+  for (const v of DRAWN) {
+    if (v.gap) continue;
+    total += Math.hypot(v.b.x - v.a.x, v.b.y - v.a.y);
+    if (v.circle && !v.jump) total += Math.abs(loiterSweep(v.circle)) * v.circle.r;
+  }
+  const step = Math.max(RAY_STEP, total / 4000, 1);
+  // zs: as flown with straight legs. zf: legs to terrain-frame waypoints follow the terrain
+  // contour (aircraft with terrain following on).
+  const xs = [], ys = [], zs = [], zf = [], ss = [], seg = [], spd = [], gap = [], circ = [];
+  const push = (x, y, a, b, s, k, sp, g, c) => { xs.push(x); ys.push(y); zs.push(a); zf.push(b); ss.push(s); seg.push(k); spd.push(sp); gap.push(g); circ.push(c); };
+  push(NAV[0].x, NAV[0].y, NAV[0].msl, NAV[0].msl, 0, 0, 0, null, 0);
+  let followLegs = 0;
+  NAV[0].idx = NAV[0].leaveIdx = 0;
+  let s = 0;
+  for (const v of DRAWN) {
+    const B = NAV[v.k], sp = B.speed || 0;
+    if (v.gap) {
+      const E = NAV[v.endK];
+      push(v.leave.x, v.leave.y, zs[E.leaveIdx], zf[E.leaveIdx], s, v.k, sp,
+        { a: NAV[B.loop.start].idx, e: E.leaveIdx, j: NAV[v.k - 1].leaveIdx, r: B.loop.repeats, k: v.k }, 0);
+      B.idx = B.leaveIdx = xs.length - 1;
+      continue;
+    }
+    const S = sampleVisit(v, step);
+    if (!v.rtl && B.altMode === 'agl' && B.cmd !== CMD.LOITER_TO_ALT && B.cmd !== CMD.VTOL_LAND && S.len > 1) followLegs++;
+    if (S.preS != null || S.preF != null) push(S.pts[0].x, S.pts[0].y, S.zs[0], S.zf[0], s, v.k, sp, null, 0);
+    for (let i = 1; i < S.pts.length; i++) {
+      s += S.s[i] - S.s[i - 1];
+      push(S.pts[i].x, S.pts[i].y, S.zs[i], S.zf[i], s, v.k, sp, null, 0);
+    }
+    if (S.postS != null) push(v.b.x, v.b.y, S.postS, S.postF, s, v.k, sp, null, 0);
     B.idx = xs.length - 1;
+    if (v.rtl) B.msl = S.zs[S.zs.length - 1];
+    if (v.circle && !v.jump) {
+      // Once round from where it is reached (LOITER_TO_ALT: climbing or descending to its altitude
+      // over that lap), then on to its exit point.
+      const c = v.circle, sweep = loiterSweep(c), A = arcPts(c, c.bearing, sweep, step);
+      const lap = 2 * Math.PI * c.r, zA = zs[B.idx], zAf = zf[B.idx];
+      const target = (i, follow) => {
+        if (!follow || B.altMode !== 'agl') return B.msl;
+        const g = elev(A.pts[i].x, A.pts[i].y);
+        return (isFinite(g) ? g : B.ground) + B.alt;
+      };
+      for (let i = 1; i < A.pts.length; i++) {
+        s += A.s[i] - A.s[i - 1];
+        const f = B.cmd === CMD.LOITER_TO_ALT ? Math.min(1, A.s[i] / lap) : 1;
+        push(A.pts[i].x, A.pts[i].y, zA + (target(i, false) - zA) * f, zAf + (target(i, true) - zAf) * f, s, v.k, sp, null, 1);
+      }
+    }
+    B.leaveIdx = xs.length - 1;
   }
   const n = xs.length;
   const ground = new Float64Array(n);
@@ -346,7 +704,7 @@ const TRACK = (function buildTrack() {
   // Distance flown, with the loops' repeats.
   const flown = new Float64Array(n);
   for (let i = 1; i < n; i++) flown[i] = gap[i] ? flown[i - 1] + loopExtra(gap[i], flown) : flown[i - 1] + ss[i] - ss[i - 1];
-  return { n, x: xs, y: ys, z: zs, zStraight: zs, zFollow: zf, followLegs, s: ss, seg, spd, gap, ground, total, flown,
+  return { n, x: xs, y: ys, z: zs, zStraight: zs, zFollow: zf, followLegs, s: ss, seg, spd, gap, circ, ground, total, flown, step,
            t: new Float64Array(n) };
 })();
 // What the repeats of loop L add to a running total X (time, distance...): each repeat
@@ -359,45 +717,176 @@ const breakAt = (i) => i > 0 && i < TRACK.n && TRACK.gap[i] !== null;
 const HAS_LOOPS = TRACK.gap.some((g) => g !== null);
 const HAS_MISSION_SPEED = TRACK.spd.some((v) => v > 0);
 
-// Stretches of track at or below terrain. The start on the ground at home and
-// LAND points are expected ground contact and are skipped.
-let GROUND_HITS = [];
-function findGroundHits() {
-  const skip = new Set([0]);
-  NAV.forEach((p) => { if (p.cmd === 21 || p.cmd === 85) skip.add(p.idx); });
-  const below = (i) => !skip.has(i) && TRACK.z[i] - TRACK.ground[i] <= 0;
-  const out = [];
-  let i = 0;
-  while (i < TRACK.n) {
-    if (!below(i)) { i++; continue; }
-    let j = i, deep = i;
-    while (j + 1 < TRACK.n && below(j + 1)) j++;
-    for (let k = i; k <= j; k++) if (TRACK.z[k] - TRACK.ground[k] < TRACK.z[deep] - TRACK.ground[deep]) deep = k;
-    const prev = out[out.length - 1];
-    const depth = TRACK.ground[deep] - TRACK.z[deep];
-    let gapBetween = false;
-    if (prev) for (let k = prev.i1 + 1; k <= i; k++) if (TRACK.gap[k]) gapBetween = true;
-    if (prev && !gapBetween && TRACK.s[i] - TRACK.s[prev.i1] <= 200) {
-      // Merge with the previous stretch when the track only pops above a crest briefly.
-      prev.i1 = j;
-      if (depth > prev.depth) { prev.deep = deep; prev.depth = depth; }
-    } else {
-      out.push({ i0: i, i1: j, deep, depth });
+// ------------------------------------------------------------------
+// Terrain check (CFIT), as MCS checks a mission (groundCheck.ts)
+// ------------------------------------------------------------------
+// Every leg as flown (each DO_JUMP's loop flown again, so a loiter a jump comes back to is left from
+// the side it is reached from) and every loiter circle all the way round. Red: goes into the
+// terrain (a mark where each stretch below it starts); yellow: within the caution distance (a mark
+// at the lowest point). Not checked: legs from home (the aircraft takes off first), to or from a
+// takeoff or landing (the leg after a takeoff only for going into the ground), and with terrain
+// following on, legs to terrain-frame waypoints (they follow the ground).
+const CHECK = (function () {
+  const vs = planVisits(flownSeq(), true);
+  const legs = [], seen = new Set(), rows = new Set();
+  const arrivals = new Map();  // LOITER_TO_ALT (real index) -> the altitudes it is arrived at
+  const reached = new Set();
+  const key = (p) => p.x.toFixed(1) + ',' + p.y.toFixed(1);
+  for (const v of vs) {
+    const S = sampleVisit(v, Math.max(RAY_STEP, Math.hypot(v.b.x - v.a.x, v.b.y - v.a.y) / 600));
+    const B = NAV[v.k], F = NAV[v.fromK];
+    if (!v.rtl) reached.add(v.real);
+    if (!v.rtl && NAV[v.real].cmd === CMD.LOITER_TO_ALT && v.circle) {
+      if (!arrivals.has(v.real)) arrivals.set(v.real, []);
+      arrivals.get(v.real).push({ s: S.zs[0], f: S.zf[0], terrain: F.altMode === 'agl' && v.fromK !== 0 });
     }
-    i = j + 1;
+    const curveSig = v.curve ? '|' + key(v.curve[v.curve.length >> 1]) : '';
+    const k = v.k + '|' + key(v.a) + '|' + key(v.b) + '|' + S.zs[0].toFixed(1) + '|' + S.zf[0].toFixed(1) + curveSig;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const extra = rows.has(v.k);
+    rows.add(v.k);
+    const hold = B.cmd === CMD.LOITER_TO_ALT || B.cmd === CMD.VTOL_LAND;
+    const fromAir = v.fromK !== 0 && (!GROUND_ENDS.has(F.cmd) || TAKEOFFS.has(F.cmd));
+    const toAir = v.rtl || !GROUND_ENDS.has(B.cmd) || B.cmd === CMD.VTOL_LAND;
+    legs.push({
+      v, extra, pts: S.pts, s: S.s, zs: S.zs, zf: S.zf, g: S.pts.map((q) => elev(q.x, q.y)),
+      checked: fromAir && toAir,
+      follows: !v.rtl && !hold && B.altMode === 'agl',
+      redOnly: v.fromK !== 0 && TAKEOFFS.has(F.cmd),
+      // A plane's small descent is flown at the lower altitude (ALT_SLOPE_MIN): legs flown straight.
+      slopeMin: !VEH.copter && (hold || v.rtl || B.altMode !== 'agl'),
+      assumed: !!((v.circle && v.circle.param) || (v.fromCircle && v.fromCircle.param)),
+    });
   }
-  return out;
+  const circles = [];
+  for (const k of reached) {
+    const c = loiterOf(k);
+    if (!c) continue;
+    const p = NAV[k];
+    const A = arcPts(c, 0, 2 * Math.PI, RAY_STEP, 16);
+    A.pts.pop(); A.s.pop();  // a closed circle: the last point is the first
+    const g = A.pts.map((q) => elev(q.x, q.y));
+    const from = arrivals.get(k) || [];
+    circles.push({
+      k, c, pts: A.pts, s: A.s, g, from,
+      zs: A.pts.map(() => p.msl),
+      zf: A.pts.map((q, i) => (p.altMode === 'agl' && isFinite(g[i]) ? g[i] + p.alt : p.msl)),
+      // With terrain following, a terrain-frame circle follows the ground: checked only for an
+      // arrival from another frame (LOITER_TO_ALT flies the lower of the two).
+      checkedFollow: p.altMode !== 'agl' || from.some((a) => !a.terrain),
+    });
+  }
+  return { legs, circles };
+})();
+
+/** The lowest point of `z` over the ground `g` (NaN: no terrain data there, left out), and where
+ *  each stretch below the ground starts (`closed`: a circle, whose last point is next to its first). */
+function lowestPoint(z, g, closed) {
+  const idx = [];
+  for (let i = 0; i < z.length; i++) if (isFinite(g[i]) && isFinite(z[i])) idx.push(i);
+  if (!idx.length) return null;
+  closed = closed && idx.length === z.length;
+  const below = (j) => z[idx[j]] < g[idx[j]];
+  const allBelow = closed && idx.every((_, j) => below(j));
+  let low = 0;
+  const impacts = [];
+  for (let j = 0; j < idx.length; j++) {
+    if (z[idx[j]] - g[idx[j]] < z[idx[low]] - g[idx[low]]) low = j;
+    const p = j > 0 ? j - 1 : closed && idx.length > 1 ? idx.length - 1 : -1;
+    if (below(j) && (p < 0 || !below(p) || (allBelow && j === 0))) impacts.push(idx[j]);
+  }
+  return { m: z[idx[low]] - g[idx[low]], i: idx[low], impacts };
 }
+
+let MARKS = [];
+/** The ground marks for the current settings (terrain following, caution distance). */
+function runGroundCheck() {
+  const follow = S.terrainFollow, caution = Math.max(0, S.caution);
+  const out = [];
+  const add = (src, kind, z, c) => {
+    if (!c || c.m >= caution) return;
+    const at = (i) => ({ x: src.pts[i].x, y: src.pts[i].y, z: z[i], g: src.g[i], s: src.s[i] });
+    const base = { kind, src, m: c.m };
+    if (c.m >= 0) { if (!src.redOnly) out.push(Object.assign({ level: 'warn' }, base, at(c.i))); return; }
+    c.impacts.forEach((i, n) => out.push(Object.assign({ level: 'danger', nth: n + 1, of: c.impacts.length }, base, at(i))));
+  };
+  for (const L of CHECK.legs) {
+    if (!L.checked || (follow && L.follows)) continue;
+    let z = follow ? L.zf : L.zs;
+    const drop = z[0] - z[z.length - 1];
+    if (L.slopeMin && drop > 0 && drop < ALT_SLOPE_MIN) z = z.map(() => z[z.length - 1]);
+    add(L, 'leg', z, lowestPoint(z, L.g, false));
+  }
+  for (const C of CHECK.circles) {
+    if (follow && !C.checkedFollow) continue;
+    const low = C.from.length ? Math.min(...C.from.map((a) => (follow ? a.f : a.s))) : Infinity;
+    const z = (follow ? C.zf : C.zs).map((h) => Math.min(h, low));
+    add(C, 'loiter', z, lowestPoint(z, C.g, true));
+  }
+  // Each mark: the table row it goes on, and the drawn track sample nearest it (selecting it shows
+  // its LOS profile; null: not on the drawn track, the waypoint is selected instead).
+  const tol = Math.max(3 * TRACK.step, 40);
+  for (const m of out) {
+    m.k = m.kind === 'loiter' ? m.src.k : m.src.v.k;
+    let best = -1, bd = tol;
+    for (let i = 0; i < TRACK.n; i++) {
+      const d = Math.hypot(TRACK.x[i] - m.x, TRACK.y[i] - m.y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    m.trackIdx = best >= 0 ? best : null;
+  }
+  out.sort((p, q) => (p.level === q.level ? 0 : p.level === 'danger' ? -1 : 1));
+  MARKS = out;
+}
+
+const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+/** What a mark says, in the current units. */
+function markText(m) {
+  const alt = (v) => fAlt(v) + ' ' + S.altU;
+  let what, where;
+  if (m.kind === 'loiter') {
+    const C = m.src, b = bearingTo(C.c.cx, C.c.cy, m.x, m.y) * 180 / Math.PI;
+    what = NAV[C.k].name + "'s loiter circle" + (C.from.length ? ' (at the lower of the altitude it arrives at and its own)' : '');
+    where = 'on its ' + COMPASS[Math.round((b + 360) / 45) % 8] + ' side';
+  } else {
+    const v = m.src.v, from = NAV[v.fromK].name;
+    what = v.rtl ? 'The return home from ' + from + ' (RTL)'
+      : v.jump ? 'The DO_JUMP ' + NAV[v.k].jump.of + ' leg from ' + from + ' back to ' + NAV[v.real].name
+      : 'The leg ' + from + ' → ' + NAV[v.k].name + (m.src.extra ? ' (flown again after a DO_JUMP)' : '');
+    where = fDist(m.s) + ' ' + S.distU + ' along it';
+  }
+  let t = m.level === 'warn'
+    ? what + ' comes within ' + alt(m.m) + ' of the terrain ' + where + '.'
+    : what + ' goes into the terrain ' + where + (m.of > 1 ? ' (' + (m.nth === 1 ? 'first' : 'then again, ' + m.nth + ' of ' + m.of) + ')' : '') +
+      '; ' + alt(-m.m) + ' below it at the deepest.';
+  const param = m.kind === 'loiter' ? m.src.c.param : m.src.assumed;
+  if (param) t += ' (' + (m.kind === 'loiter' ? 'Its radius' : 'Where it meets the loiter circle') + ' uses WP_LOITER_RAD from the settings, ' +
+    fDist(Math.abs(VEH.loiterRad) <= 1 ? PLANE_LOITER_DEFAULT : Math.abs(VEH.loiterRad), 3) + ' ' + S.distU + '.)';
+  return t;
+}
+const marksAt = (k) => MARKS.filter((m) => m.k === k);
+const marksLevel = (ms) => (ms.some((m) => m.level === 'danger') ? 'danger' : ms.length ? 'warn' : null);
+const MARK_RED = '#d42a2a', MARK_YELLOW = '#f5c400';
+/** Text for a 3D hover box: escaped, broken into lines of about 60 characters. */
+function wrapHover(text) {
+  const lines = [];
+  let line = '';
+  for (const w of String(text).split(' ')) {
+    if (line && (line + ' ' + w).length > 60) { lines.push(line); line = w; } else line = line ? line + ' ' + w : w;
+  }
+  if (line) lines.push(line);
+  return lines.map(esc).join('<br>');
+}
+
 // Switches the track between straight and terrain-following legs.
 function applyTrackMode() {
   TRACK.z = S.terrainFollow ? TRACK.zFollow : TRACK.zStraight;
-  GROUND_HITS = findGroundHits();
 }
 
 // ------------------------------------------------------------------
 // Settings (persisted per generated file in localStorage)
 // ------------------------------------------------------------------
-const DEF = D.defaults;
 const MAX_EXAG = 10;
 const FACTORY = {
   gcsLat: DEF.gcsLat, gcsLon: DEF.gcsLon, gcsAgl: DEF.gcsAglM, speed: DEF.speedMs,
@@ -405,7 +894,7 @@ const FACTORY = {
   exag: Math.min(MAX_EXAG, DEF.exaggeration || 3), crit: DEF.criterion || 'geo', mhz: 2400, pct: 60,
   curv: true, kf: 1.3333, useMissionSpeed: HAS_MISSION_SPEED,
   showWpRays: true, showTrackRays: true, trackRaySp: 300, showDrops: true, showLabels: true, terrainFollow: false,
-  cscale: 'hypso', opac: 1, contours: true,
+  cscale: 'hypso', opac: 1, contours: true, caution: num0(DEF.cautionM, 30),
 };
 const STORE_KEY = 'antennaLOS:' + D.meta.id;
 let S = Object.assign({}, FACTORY);
@@ -418,7 +907,7 @@ applyTrackMode();
 // position for each home position (so the same flying site keeps its antenna spot) and the
 // display choices. Settings MCS passes on every run (its CONFIG > Plugins settings) are not kept.
 const IN_MCS = window.parent !== window;
-const FROM_MCS = ['gcsAgl', 'speed', 'crit', 'exag', 'altU', 'distU'];
+const FROM_MCS = ['gcsAgl', 'speed', 'crit', 'exag', 'altU', 'distU', 'caution'];
 const SITE_KEY = D.home.lat.toFixed(4) + ',' + D.home.lon.toFixed(4);
 const MAX_SITES = 50;
 let mcsData = { prefs: {}, sites: {} };
@@ -648,6 +1137,8 @@ function segLabel(i) {
   const k = TRACK.seg[i];
   if (k === 0) return 'Home';
   if (NAV[k].loop) return NAV[k].name + ' (leaves loop)';
+  if (TRACK.circ[i]) return NAV[k].name + ' loiter circle';
+  if (NAV[k].altMode === 'rtl') return NAV[k - 1].name + ' → home (' + NAV[k].name + ')';
   return NAV[k - 1].name + ' → ' + NAV[k].name;
 }
 
@@ -801,7 +1292,8 @@ function build3dTraces() {
     wl.push(k === 0 ? 'Home' : String(p.seq));
     wt.push('<b>' + esc(p.name) + '</b> ' + esc(p.cmdName) + '<br>' + fAlt(p.msl) + ' ' + S.altU + ' MSL / ' +
       fAlt(p.msl - p.ground) + ' AGL<br>' + (r ? 'Range ' + fDist(r.d) + ' ' + S.distU + '<br>LOS margin ' +
-      (isFinite(r.crit) ? fAlt(r.crit) + ' ' + S.altU : '-') + '<br>' + STATUS_TEXT[r.st] : ''));
+      (isFinite(r.crit) ? fAlt(r.crit) + ' ' + S.altU : '-') + '<br>' + STATUS_TEXT[r.st] : '') +
+      (SPLINE_STOPS.has(k) ? '<br>' + wrapHover(SPLINE_STOP_NOTE) : ''));
   });
   // In dark mode the labels are drawn by sceneLabels() instead: plain text cannot
   // be read against both the light terrain and the dark background.
@@ -821,14 +1313,18 @@ function build3dTraces() {
       showlegend: false });
   }
 
-  // Deepest point of each below-ground stretch
-  if (GROUND_HITS.length) {
-    traces.push({ type: 'scatter3d', mode: 'markers', name: 'Below ground',
-      x: GROUND_HITS.map((h) => TRACK.x[h.deep] / du), y: GROUND_HITS.map((h) => TRACK.y[h.deep] / du),
-      z: GROUND_HITS.map((h) => TRACK.ground[h.deep] / au), customdata: GROUND_HITS.map((h) => h.deep),
-      text: GROUND_HITS.map((h) => '<b>Track below ground</b><br>' + esc(segLabel(h.deep)) + '<br>' + fAlt(h.depth) + ' ' + S.altU + ' below terrain'),
+  // Terrain check marks: red where the route goes into the terrain (each stretch's first point),
+  // yellow at the lowest point of a leg or circle within the caution distance.
+  for (const level of ['warn', 'danger']) {
+    const ms = MARKS.map((m, i) => [m, i]).filter(([m]) => m.level === level);
+    if (!ms.length) continue;
+    traces.push({ type: 'scatter3d', mode: 'markers', name: level === 'danger' ? 'Into the terrain' : 'Close to the terrain',
+      x: ms.map(([m]) => m.x / du), y: ms.map(([m]) => m.y / du),
+      z: ms.map(([m]) => (isFinite(m.g) ? Math.max(m.z, m.g) : m.z) / au), customdata: ms.map(([, i]) => 'mark:' + i),
+      text: ms.map(([m]) => '<b>' + (level === 'danger' ? 'Into the terrain' : 'Close to the terrain') + '</b><br>' + wrapHover(markText(m))),
       hovertemplate: '%{text}<extra></extra>',
-      marker: { size: 7, color: '#ff00c8', symbol: 'x', line: { color: '#000', width: 1 } }, showlegend: false });
+      marker: { size: level === 'danger' ? 8 : 7, color: level === 'danger' ? MARK_RED : MARK_YELLOW, symbol: 'diamond',
+        line: { color: '#000', width: 1 } }, showlegend: false });
   }
 
   // Selected point + its ray
@@ -1007,16 +1503,27 @@ function renderRay() {
 // ------------------------------------------------------------------
 function renderBanner() {
   const el = $('groundBanner');
-  if (!GROUND_HITS.length) { el.style.display = 'none'; return; }
-  const show = GROUND_HITS.slice(0, 8);
-  const worst = GROUND_HITS.reduce((a, h) => (h.depth > a.depth ? h : a));
-  el.innerHTML = '<div class="head">⚠ WARNING: flight path goes below ground level in ' + GROUND_HITS.length +
-    (GROUND_HITS.length === 1 ? ' place' : ' places') + ' (up to ' + fAlt(worst.depth) + ' ' + S.altU + ' below terrain)</div><ul>' +
-    show.map((h) => '<li data-track="' + h.deep + '">' + esc(segLabel(h.i0) === segLabel(h.i1) ? segLabel(h.i0) : segLabel(h.i0) + ' to ' + segLabel(h.i1)) +
-      ', T+' + fTime(TRACK.t[h.i0]) + ', ' + fDist(TRACK.s[h.i1] - TRACK.s[h.i0]) + ' ' + S.distU + ' long, deepest ' +
-      fAlt(h.depth) + ' ' + S.altU + ' below ground</li>').join('') +
-    (GROUND_HITS.length > show.length ? '<li>and ' + (GROUND_HITS.length - show.length) + ' more</li>' : '') +
-    '</ul><div style="margin-top:6px;font-size:12px;opacity:.9">Based on SRTM terrain (about 30 m resolution, no trees or buildings). Check waypoint altitudes and altitude frames in Mission Planner.</div>';
+  if (!MARKS.length) { el.style.display = 'none'; return; }
+  const danger = MARKS.filter((m) => m.level === 'danger');
+  const where = (n) => n + (n === 1 ? ' place' : ' places');
+  let head;
+  if (danger.length) {
+    const deepest = danger.reduce((a, m) => Math.max(a, -m.m), 0);
+    head = '⚠ WARNING: the flight path goes into the terrain in ' + where(danger.length) + ' (up to ' + fAlt(deepest) + ' ' + S.altU + ' below it)';
+    const warn = MARKS.length - danger.length;
+    if (warn) head += ', and comes within ' + fAlt(S.caution) + ' ' + S.altU + ' of it in ' + where(warn);
+  } else {
+    const closest = MARKS.reduce((a, m) => Math.min(a, m.m), Infinity);
+    head = '⚠ Caution: the flight path comes within ' + fAlt(S.caution) + ' ' + S.altU + ' of the terrain in ' + where(MARKS.length) +
+      ' (closest ' + fAlt(closest) + ' ' + S.altU + ')';
+  }
+  const show = MARKS.slice(0, 10);
+  el.className = danger.length ? '' : 'warn';
+  el.innerHTML = '<div class="head">' + head + '</div><ul>' +
+    show.map((m) => '<li data-mark="' + MARKS.indexOf(m) + '"><span class="dot ' + m.level + '"></span>' + esc(markText(m)) + '</li>').join('') +
+    (MARKS.length > show.length ? '<li>and ' + (MARKS.length - show.length) + ' more (see the Terrain column of the waypoint table)</li>' : '') +
+    '</ul><div style="margin-top:6px;font-size:12px;opacity:.9">Checked against SRTM terrain (about 30 m resolution; it partly includes buildings and tree canopy; towers and wires aren\'t in it). ' +
+    'Check waypoint altitudes and altitude frames before flying.</div>';
   el.style.display = 'block';
 }
 function renderSummary() {
@@ -1062,14 +1569,18 @@ function renderIntervals() {
 function renderWps() {
   const tb = $('wps');
   let h = '<thead><tr><th>WP</th><th class="l">Command</th><th class="l">Alt frame</th><th>Lat</th><th>Lon</th><th>Alt MSL (' + S.altU +
-    ')</th><th>AGL (' + S.altU + ')</th><th>Range (' + S.distU + ')</th><th>Arrive</th><th>Margin (' + S.altU + ')</th><th class="l">LOS</th></tr></thead><tbody>';
+    ')</th><th>AGL (' + S.altU + ')</th><th class="l" title="Terrain check of the leg to this item (a DO_JUMP row: its jump) and of its loiter circle">Terrain</th>' +
+    '<th>Range (' + S.distU + ')</th><th>Arrive</th><th>Margin (' + S.altU + ')</th><th class="l">LOS</th></tr></thead><tbody>';
   NAV.forEach((p, k) => {
     const r = A ? A.navRes[k] : null;
     const sel = selected && selected.kind === 'nav' && selected.i === k ? ' class="sel"' : '';
+    const ms = marksAt(k), lv = marksLevel(ms);
+    const terrain = lv ? '<span class="mark ' + lv + '" title="' + esc(ms.map(markText).join('\n\n')) + '">!</span>' : '';
+    const stop = SPLINE_STOPS.has(k) ? '<span class="stop" title="' + esc(SPLINE_STOP_NOTE) + '">i</span>' : '';
     h += '<tr data-nav="' + k + '"' + sel + '><td>' + (k === 0 ? 'H' : p.seq) + '</td><td class="l">' + esc(p.cmdName) + '</td><td class="l">' +
-      esc(p.frameLabel) + '</td><td>' + p.lat.toFixed(6) + '</td><td>' + p.lon.toFixed(6) + '</td><td>' + fAlt(p.msl) + '</td><td' +
+      esc(p.frameLabel) + stop + '</td><td>' + p.lat.toFixed(6) + '</td><td>' + p.lon.toFixed(6) + '</td><td>' + fAlt(p.msl) + '</td><td' +
       (k > 0 && p.cmd !== 21 && p.cmd !== 85 && p.msl - p.ground <= 0 ? ' class="neg"' : '') + '>' +
-      fAlt(p.msl - p.ground) + '</td><td>' + (r ? fDist(r.d) : '-') + '</td><td>' + fTime(TRACK.t[p.idx]) + '</td><td>' +
+      fAlt(p.msl - p.ground) + '</td><td class="l">' + terrain + '</td><td>' + (r ? fDist(r.d) : '-') + '</td><td>' + fTime(TRACK.t[p.idx]) + '</td><td>' +
       (r && isFinite(r.crit) ? fAlt(r.crit) : '-') + '</td><td class="l">' + (r ? '<span class="pill s' + r.st + '">' + STATUS_TEXT[r.st] + '</span>' : '-') +
       '</td></tr>';
   });
@@ -1077,14 +1588,41 @@ function renderWps() {
 }
 
 function renderNotes() {
+  const alt = (m) => fAlt(m) + ' ' + S.altU, dist = (m) => fDist(m, 3) + ' ' + S.distU;
   const notes = [
-    'Mission times assume the aircraft flies the straight legs between waypoints at a constant ground speed (no wind, turns, climbs or loiters).',
+    'Mission times assume the aircraft flies the route at a constant ground speed (no wind, turns or climb limits): straight legs, ' +
+      (VEH.copter ? "spline waypoints along the copter's curve, " : '') + 'loiter circles once round.',
     'An obstruction interval is a stretch of track where the selected criterion fails. "Terrain blocked" means the straight line from the GCS antenna to the aircraft passes below terrain.',
     'Terrain: SRTM tiles ' + D.meta.tiles.join(', ') + ' from the Mission Planner cache, ' + D.meta.terrainStepArcsec + ' arcsec grid (about ' +
       Math.round(RAY_STEP) + ' m). Buildings, trees and other obstacles are not included.',
-    'Terrain-frame altitudes are set above the terrain at each waypoint. Legs are straight lines that climb or descend linearly between waypoints, unless "Terrain follow enabled" is checked: then legs between two terrain-frame waypoints follow the ground contour.',
-  ].concat(D.notes);
-  $('notes').innerHTML = notes.map((t) => '<li>' + esc(t) + '</li>').join('');
+    'Terrain-frame altitudes are set above the terrain at each waypoint. Legs are straight lines that climb or descend linearly between waypoints, unless "Terrain follow enabled" is checked: then a leg to a terrain-frame waypoint follows the ground contour, its height above the ground blending from the start\'s to the waypoint\'s.',
+    'Flown as a ' + VEH.name.toLowerCase() + ' (' + VEH.why + '). ' + (VEH.copter
+      ? 'A copter flies SPLINE_WAYPOINT legs along a curve, circles only for LOITER_TURNS (its radius), and holds at other loiters.'
+      : 'A plane flies SPLINE_WAYPOINT legs straight, and circles at every loiter.'),
+    'Terrain check (as MCS checks a mission): every leg as flown, each loiter circle all the way round at the radius flown (LOITER_TO_ALT at the lower of the ' +
+      'altitude it arrives at and its own), and the leg home after RETURN_TO_LAUNCH; each DO_JUMP loop is checked on its repeat too. Red marks: the route goes ' +
+      'into the terrain (one where each stretch below it starts). Yellow: it comes within the caution distance, ' + alt(S.caution) + ' (at the lowest point). ' +
+      'Not checked: the first leg from home (the aircraft takes off first), legs to or from a takeoff or landing (after a takeoff only going into the ground counts), ' +
+      'with "Terrain follow enabled" legs to terrain-frame waypoints (they follow the ground), and turns at waypoints.' +
+      (VEH.copter ? '' : ' A descent of less than ' + alt(ALT_SLOPE_MIN) + ' (ArduPlane\'s default ALT_SLOPE_MIN) is checked at the lower altitude the whole leg, as ArduPlane flies it.'),
+  ];
+  if (DRAWN.some((v) => v.circle && v.circle.param)) {
+    notes.push('Plane loiters with a radius of 1 m or less, and every LOITER_TIME, fly WP_LOITER_RAD: ' + dist(Math.abs(VEH.loiterRad) <= 1 ? PLANE_LOITER_DEFAULT : Math.abs(VEH.loiterRad)) +
+      ' from the settings (ArduPlane\'s default is 60 m). Set it to the aircraft\'s value.');
+  }
+  if (DRAWN.some((v) => v.circle && v.circle.exit)) notes.push('Loiters with "exit tangent" (param4) are left where the plane heads for the next waypoint, and the next leg is checked from there.');
+  if (DRAWN.some((v) => v.circle)) notes.push('LOITER_TURNS turns and LOITER_TIME times are not added to the mission time: each circle is flown once.');
+  if (DRAWN.some((v) => v.rtl)) {
+    notes.push((VEH.copter
+      ? 'After RETURN_TO_LAUNCH the copter climbs to the highest of RTL_ALT_M (' + alt(VEH.copterRtlAlt) + ' above home) and its own altitude plus RTL_CLIMB_MIN_M (' +
+        alt(VEH.climbMin) + '), lowered near home by RTL_CONE_SLOPE (' + VEH.coneSlope + ') but never below its own altitude, then flies home level.'
+      : VEH.planeRtlAlt < 0 ? 'After RETURN_TO_LAUNCH the plane flies home at its altitude (ALT_HOLD_RTL < 0).'
+      : 'After RETURN_TO_LAUNCH the plane flies home climbing or descending to ALT_HOLD_RTL, ' + alt(VEH.planeRtlAlt) + ' above home.') +
+      ' These come from the settings (the firmware defaults unless changed). Rally points aren\'t in the mission file, so the return is checked to home; ' +
+      'with rally points the aircraft may fly to one instead.');
+  }
+  if (SPLINE_STOPS.size) notes.push('Spline stops (i): ' + SPLINE_STOP_NOTE);
+  $('notes').innerHTML = notes.concat(D.notes).map((t) => '<li>' + esc(t) + '</li>').join('');
 }
 
 // ------------------------------------------------------------------
@@ -1102,6 +1640,9 @@ function syncInputs() {
   $('speed').value = +(S.speed / SPD_U[S.spdU]).toFixed(1);
   $('missionSpeed').checked = S.useMissionSpeed;
   $('missionSpeedRow').style.display = HAS_MISSION_SPEED ? '' : 'none';
+  $('caution').value = +(S.caution / ALT_U[S.altU]).toFixed(1);
+  $('cautionU').textContent = S.altU;
+  $('vehicleInfo').textContent = 'Flown as a ' + VEH.name.toLowerCase() + ' (' + VEH.why + ').' + (IN_MCS ? ' Change it in CONFIG > Plugins.' : '');
   $('crit').value = S.crit;
   const c = CRIT[S.crit];
   $('mhz').value = S.crit === 'custom' ? S.mhz : (c.mhz || '');
@@ -1123,8 +1664,9 @@ function syncInputs() {
   $('showDrops').checked = S.showDrops;
   $('showLabels').checked = S.showLabels;
   $('terrainFollow').checked = S.terrainFollow;
-  $('terrainFollowHint').textContent = !TRACK.followLegs ? 'No legs between two terrain-frame waypoints in this mission.' :
-    S.terrainFollow ? 'Legs between terrain-frame waypoints follow the ground contour.' : 'All legs are straight lines between waypoints.';
+  $('terrainFollowHint').textContent = !TRACK.followLegs ? 'No legs to terrain-frame waypoints in this mission.' :
+    S.terrainFollow ? 'Legs to terrain-frame waypoints follow the ground contour (the terrain check leaves them out, as MCS does).'
+      : 'All legs are straight lines between waypoints, and all are checked against the terrain.';
   $('cscale').value = S.cscale;
   $('opac').value = S.opac;
   $('opacHint').style.display = S.opac < 1 ? '' : 'none';
@@ -1150,6 +1692,8 @@ function update(full = true) {
   timer = setTimeout(() => {
     if (pendingFull) { analyze(); postLosOverlay(); }
     pendingFull = false;
+    runGroundCheck();
+    renderNotes();
     gcsInfo();
     renderBanner();
     render3d();
@@ -1172,6 +1716,7 @@ bind('gcsAglU', 'change', () => { S.aglU = $('gcsAglU').value; syncInputs(); sav
 bind('speed', 'input', () => { const v = num('speed'); if (v != null && v > 0) { S.speed = v * SPD_U[S.spdU]; update(); } });
 bind('speedU', 'change', () => { S.spdU = $('speedU').value; syncInputs(); save(); });
 bind('missionSpeed', 'change', () => { S.useMissionSpeed = $('missionSpeed').checked; update(); });
+bind('caution', 'input', () => { const v = num('caution'); if (v != null && v >= 0) { S.caution = v * ALT_U[S.altU]; update(false); } });
 bind('crit', 'change', () => {
   S.crit = $('crit').value;
   if (S.crit === 'custom' && !(S.mhz > 0)) { S.mhz = 2400; S.pct = 60; }
@@ -1202,8 +1747,8 @@ bind('cscale', 'change', () => { S.cscale = $('cscale').value; update(false); })
 bind('opac', 'input', () => { S.opac = parseFloat($('opac').value); syncInputs(); update(false); });
 bind('contours', 'change', () => { S.contours = $('contours').checked; update(false); });
 $('groundBanner').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-track]');
-  if (li) selectTrack(+li.dataset.track);
+  const li = e.target.closest('li[data-mark]');
+  if (li) selectMark(+li.dataset.mark);
 });
 bind('homeBtn', 'click', () => { S.gcsLat = D.home.lat; S.gcsLon = D.home.lon; syncInputs(); update(); });
 bind('resetAll', 'click', () => {
@@ -1236,6 +1781,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setPicking
 
 function selectNav(k) { selected = { kind: 'nav', i: k }; update(false); }
 function selectTrack(i) { selected = { kind: 'track', i }; update(false); }
+// A terrain mark: its point on the drawn track (with its LOS profile), else its waypoint.
+function selectMark(i) {
+  const m = MARKS[i];
+  if (!m) return;
+  if (m.trackIdx != null) selectTrack(m.trackIdx); else selectNav(m.k);
+}
 
 $('intervals').addEventListener('click', (e) => {
   const tr = e.target.closest('tr[data-track]');
@@ -1255,12 +1806,13 @@ started = true;
 $('title').textContent = D.meta.mission;
 $('subtitle').textContent = (NAV.length - 1) + ' mission waypoints · home ' + D.home.lat.toFixed(5) + ', ' + D.home.lon.toFixed(5);
 $('genInfo').textContent = 'Generated ' + D.meta.generated + ' by ' + D.meta.app + '. ' + (IN_MCS
-  ? 'MCS keeps the display settings, and the GCS position for this home position; antenna height, speed and criterion come from CONFIG > Plugins.'
+  ? 'MCS keeps the display settings, and the GCS position for this home position; antenna height, speed, criterion, caution distance and the vehicle come from CONFIG > Plugins.'
   : 'Settings are remembered in this browser for this file.');
 document.title = 'LOS - ' + D.meta.mission;
-renderNotes();
 syncInputs();
 analyze();
+runGroundCheck();
+renderNotes();
 if (A && A.obs.length) {
   const longest = A.obs.reduce((a, r) => (r.dur > a.dur ? r : a));
   selected = { kind: 'track', i: longest.worst };
@@ -1291,6 +1843,7 @@ $('plot3d').on('plotly_click', (ev) => {
   }
   const cd = pt.customdata;
   if (typeof cd === 'string' && cd.startsWith('nav:')) selectNav(+cd.slice(4));
+  else if (typeof cd === 'string' && cd.startsWith('mark:')) selectMark(+cd.slice(5));
   else if (typeof cd === 'number') selectTrack(cd);
 });
 }

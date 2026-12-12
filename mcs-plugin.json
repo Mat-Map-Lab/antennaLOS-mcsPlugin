@@ -12,7 +12,10 @@
     "--speed", "{speed}", "--speed-units", "m/s",
     "--criterion", "{criterion}", "--exaggeration", "{exaggeration}",
     "--alt-units", "{altUnits}", "--dist-units", "{distUnits}",
-    "--max-terrain-samples", "{maxSamples}"
+    "--max-terrain-samples", "{maxSamples}",
+    "--vehicle", "{vehicle}", "--caution", "{caution}", "--caution-units", "m",
+    "--loiter-radius", "{loiterRad}", "--plane-rtl-alt", "{planeRtlAlt}",
+    "--copter-rtl-alt", "{copterRtlAlt}", "--rtl-climb-min", "{rtlClimbMin}", "--rtl-cone-slope", "{rtlConeSlope}"
   ],
   "inputs": ["mission", "terrain"],
   "terrainMarginM": 3000,
@@ -37,6 +40,23 @@
     { "id": "allowMissing", "label": "Treat missing terrain as sea level", "type": "flag", "default": false, "arg": "--allow-missing-terrain",
       "help": "For missions over open ocean, where no SRTM tile exists." },
     { "id": "maxSamples", "label": "Terrain detail limit (samples)", "type": "number", "default": 3500000, "min": 100000, "max": 20000000,
-      "help": "More is sharper and makes a bigger page (about 2.7 bytes each)." }
+      "help": "More is sharper and makes a bigger page (about 2.7 bytes each)." },
+    { "id": "caution", "label": "Terrain caution distance", "type": "number", "quantity": "alt", "default": 30, "min": 0, "max": 1000,
+      "help": "The terrain check marks the route yellow where it comes this close to the terrain, red where it goes into it. Use the same value as SYSTEM > Settings > Mission planning." },
+    { "id": "vehicle", "label": "Vehicle", "type": "choice", "default": "auto",
+      "help": "How the mission is flown: loiter circles, spline waypoints and the return home differ.",
+      "choices": [
+        { "value": "auto", "label": "From the mission's commands (else plane)" },
+        { "value": "plane", "label": "Plane" },
+        { "value": "copter", "label": "Copter" }
+      ] },
+    { "id": "loiterRad", "label": "Plane: WP_LOITER_RAD", "type": "number", "quantity": "short", "default": 60, "min": -32767, "max": 32767,
+      "help": "Flown by loiters with a radius of 1 m or less and every LOITER_TIME. Negative: counter-clockwise. Set it to the aircraft's." },
+    { "id": "planeRtlAlt", "label": "Plane: ALT_HOLD_RTL (above home)", "type": "number", "quantity": "alt", "default": 100, "min": -1, "max": 10000,
+      "help": "The altitude flown home after RETURN_TO_LAUNCH. Negative keeps the altitude it has." },
+    { "id": "copterRtlAlt", "label": "Copter: RTL_ALT_M (above home)", "type": "number", "quantity": "alt", "default": 15, "min": 0, "max": 10000 },
+    { "id": "rtlClimbMin", "label": "Copter: RTL_CLIMB_MIN_M", "type": "number", "quantity": "alt", "default": 0, "min": 0, "max": 3000 },
+    { "id": "rtlConeSlope", "label": "Copter: RTL_CONE_SLOPE", "type": "number", "default": 3, "min": 0, "max": 10,
+      "help": "Lowers the return altitude near home. Below 0.5: no cone." }
   ]
 }

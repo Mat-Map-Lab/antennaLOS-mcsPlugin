@@ -125,13 +125,28 @@ MAV_CMD_NAMES = {
 
 # Commands whose lat/lon/alt define a point on the flight path.
 NAV_POSITION_CMDS = {16, 17, 18, 19, 21, 22, 31, 82, 84, 85}
-LOITER_CMDS = {17, 18, 19, 31}
 
 FRAME_ABSOLUTE = {0, 5}      # MAV_FRAME_GLOBAL(_INT): altitude is MSL
 FRAME_RELATIVE = {3, 6}      # MAV_FRAME_GLOBAL_RELATIVE_ALT(_INT): above home
 FRAME_TERRAIN = {10, 11}     # MAV_FRAME_GLOBAL_TERRAIN_ALT(_INT): above terrain
 
-FRAME_LABELS = {"abs": "Absolute (MSL)", "rel": "Relative to home", "agl": "Above terrain"}
+FRAME_LABELS = {"abs": "Absolute (MSL)", "rel": "Relative to home", "agl": "Above terrain",
+                "rtl": "Return altitude"}
+
+# How the vehicle flies the mission (loiter circles, splines, the return home) depends on its
+# firmware, which a .waypoints file doesn't say. These commands only one of them flies.
+COPTER_ONLY_CMDS = {82: "SPLINE_WAYPOINT"}
+PLANE_ONLY_CMDS = {30: "CONTINUE_AND_CHANGE_ALT", 31: "LOITER_TO_ALT", 84: "VTOL_TAKEOFF",
+                   85: "VTOL_LAND"}
+VEHICLES = ("auto", "plane", "copter")
+
+# The firmware defaults MCS assumes until it has read the vehicle's own parameters.
+DEFAULT_CAUTION_M = 30.0          # MCS's terrain caution distance (~100 ft)
+DEFAULT_LOITER_RAD_M = 60.0       # ArduPlane WP_LOITER_RAD
+DEFAULT_PLANE_RTL_ALT_M = 100.0   # ArduPlane ALT_HOLD_RTL (10000 cm)
+DEFAULT_COPTER_RTL_ALT_M = 15.0   # ArduCopter RTL_ALT_M
+DEFAULT_RTL_CLIMB_MIN_M = 0.0     # ArduCopter RTL_CLIMB_MIN_M
+DEFAULT_RTL_CONE_SLOPE = 3.0      # ArduCopter RTL_CONE_SLOPE
 
 
 class MissionError(Exception):
@@ -241,27 +256,27 @@ def build_mission(rows):
                 "lon": lon,
                 "frame": frame_kind(row["frame"]),
                 "alt_raw": row["alt"],
+                "p": row["p"],  # loiter radius, exit tangent, hold time: the page reads them
                 "speed": current_speed,
             })
             prev_lat, prev_lon = lat, lon
             continue
 
-        if cmd == 20:  # RTL
+        if cmd == 20:  # RTL: the page works out the leg home and its altitude
             nav.append({
                 "seq": row["seq"],
                 "cmd": cmd,
                 "cmdName": name,
                 "lat": home["lat"],
                 "lon": home["lon"],
-                "frame": "hold",
+                "frame": "rtl",
                 "alt_raw": 0.0,
+                "p": row["p"],
                 "speed": current_speed,
             })
-            notes.append(
-                f"Item {row['seq']} RETURN_TO_LAUNCH: return leg drawn at the previous "
-                "waypoint's altitude (RTL_ALTITUDE is a parameter, not part of the mission). "
-                "Items after RTL are ignored."
-            )
+            if i < len(items):
+                notes.append(f"Item {row['seq']} RETURN_TO_LAUNCH ends the mission: the items after it "
+                             "are never flown and are left out.")
             break
 
         if cmd == 177:  # DO_JUMP: param1 = target item, param2 = repeat count (-1 = forever)
@@ -297,9 +312,12 @@ def build_mission(rows):
                     f"repeat{'s' if repeat != 1 else ''}."
                 )
             # The jump leg back to the loop's first waypoint...
-            nav.append(dict(nav[start], cmdName=f"{nav[start]['cmdName']} (DO_JUMP {key})"))
+            # ("target": the nav index it goes to, whose loiter circle it reaches.)
+            target = {k: v for k, v in nav[start].items() if k not in ("jump", "loop")}
+            nav.append(dict(target, cmdName=f"{target['cmdName']} (DO_JUMP {key})",
+                            jump={"of": key, "target": start}))
             # ...and where the track resumes after the repeats.
-            last = nav[end]
+            last = {k: v for k, v in nav[end].items() if k not in ("jump", "loop")}
             nav.append(dict(last, cmdName=f"{last['cmdName']} (leaves loop after {repeats} "
                                           f"repeat{'s' if repeats != 1 else ''})",
                             loop={"start": start, "end": end, "repeats": repeats, "jump": key}))
@@ -310,11 +328,6 @@ def build_mission(rows):
                 f"Item {row['seq']} CONTINUE_AND_CHANGE_ALT has no position and is ignored."
             )
 
-    if any(n["cmd"] in LOITER_CMDS for n in nav):
-        notes.append(
-            "Loiter commands are treated as points on the track; loiter circles and "
-            "loiter time are not included in the timing."
-        )
     if any(n["speed"] for n in nav):
         notes.append(
             "Mission contains DO_CHANGE_SPEED commands. They can be applied in the "
@@ -329,6 +342,24 @@ def build_mission(rows):
         notes.append("Home position in the file was 0,0; using the first waypoint as home.")
 
     return home, nav, notes
+
+
+def detect_vehicle(rows, choice="auto"):
+    """The vehicle the mission is checked for, "plane" or "copter", and why: `choice` unless it
+    is "auto", else what the mission's commands say (a plane when they don't say)."""
+    if choice in ("plane", "copter"):
+        return choice, "set in the settings"
+    cmds = {r["cmd"] for r in rows[1:]}
+    copter = sorted(name for cmd, name in COPTER_ONLY_CMDS.items() if cmd in cmds)
+    plane = sorted(name for cmd, name in PLANE_ONLY_CMDS.items() if cmd in cmds)
+    if copter and not plane:
+        return "copter", "the mission has " + ", ".join(copter) + " (Copter only)"
+    if plane and not copter:
+        return "plane", "the mission has " + ", ".join(plane) + " (Plane only)"
+    if plane and copter:
+        return "plane", ("the mission has both Copter-only (" + ", ".join(copter) + ") and Plane-only ("
+                         + ", ".join(plane) + ") commands; checked as a plane")
+    return "plane", "assumed: nothing in the mission says which"
 
 
 # ============================================================
@@ -675,7 +706,8 @@ def generate(opts, log=print):
     log(f"Reading mission: {mission_path}")
     rows = parse_waypoints_file(mission_path)
     home, nav, notes = build_mission(rows)
-    log(f"  {len(nav)} path points, home {home['lat']:.6f}, {home['lon']:.6f}")
+    vehicle, vehicle_why = detect_vehicle(rows, opts.get("vehicle") or "auto")
+    log(f"  {len(nav)} path points, home {home['lat']:.6f}, {home['lon']:.6f}, checked as a {vehicle}")
 
     gcs_lat = opts.get("gcs_lat")
     gcs_lon = opts.get("gcs_lon")
@@ -746,10 +778,10 @@ def generate(opts, log=print):
             n["altMode"], n["alt"] = "msl", home["alt"] + n["alt_raw"]
         elif n["frame"] == "agl":
             n["altMode"], n["alt"] = "agl", n["alt_raw"]
-        else:  # RTL: hold previous altitude
-            n["altMode"], n["alt"] = "msl", prev_msl
+        else:  # RTL: the page works out the return altitude; until then, the one before
+            n["altMode"], n["alt"] = "rtl", prev_msl
         n["frameLabel"] = FRAME_LABELS.get(n["frame"], "Hold previous altitude")
-        prev_msl = n["alt"] if n["altMode"] == "msl" else ground + n["alt"]
+        prev_msl = ground + n["alt"] if n["altMode"] == "agl" else n["alt"]
 
     for n in nav:
         n.pop("alt_raw", None)
@@ -764,6 +796,15 @@ def generate(opts, log=print):
         "distUnits": opts["dist_units"],
         "exaggeration": opts.get("exaggeration"),
         "criterion": opts["criterion"],
+        # The terrain check (CFIT): the vehicle and the parameters it flies by.
+        "vehicle": vehicle,
+        "vehicleWhy": vehicle_why,
+        "cautionM": opts.get("caution", DEFAULT_CAUTION_M) * ALT_UNITS[opts.get("caution_units", "m")],
+        "loiterRadM": opts.get("loiter_radius", DEFAULT_LOITER_RAD_M),
+        "planeRtlAltM": opts.get("plane_rtl_alt", DEFAULT_PLANE_RTL_ALT_M),
+        "copterRtlAltM": opts.get("copter_rtl_alt", DEFAULT_COPTER_RTL_ALT_M),
+        "rtlClimbMinM": opts.get("rtl_climb_min", DEFAULT_RTL_CLIMB_MIN_M),
+        "rtlConeSlope": opts.get("rtl_cone_slope", DEFAULT_RTL_CONE_SLOPE),
     }
 
     html = build_html(mission_path, home, nav, notes, terrain, settings)
@@ -812,6 +853,29 @@ def parse_args(argv):
                         "f900 (900 MHz 30%% F1). Changeable in the HTML.")
     p.add_argument("--exaggeration", type=float, default=3.0,
                    help="Initial vertical exaggeration, 1-10 (default 3). Changeable in the HTML.")
+    t = p.add_argument_group(
+        "terrain check (CFIT)",
+        "How close the flown route comes to the terrain. A .waypoints file doesn't say which vehicle "
+        "flies it or hold its parameters, so they are set here (defaults: the firmware's).")
+    t.add_argument("--vehicle", choices=VEHICLES, default="auto",
+                   help="Fly the mission as a plane or a copter (loiter circles, spline waypoints, the "
+                        "return home). auto (default): from the mission's commands, else plane.")
+    t.add_argument("--caution", type=float, default=DEFAULT_CAUTION_M,
+                   help=f"Closer to the terrain than this is a caution (default {DEFAULT_CAUTION_M:g}). "
+                        "Changeable in the HTML.")
+    t.add_argument("--caution-units", choices=list(ALT_UNITS), default="m", help="Caution distance units (default m)")
+    t.add_argument("--loiter-radius", type=float, default=DEFAULT_LOITER_RAD_M,
+                   help=f"Plane: WP_LOITER_RAD, m, flown by loiters with a radius of 1 m or less and every "
+                        f"LOITER_TIME (default {DEFAULT_LOITER_RAD_M:g}; negative = counter-clockwise)")
+    t.add_argument("--plane-rtl-alt", type=float, default=DEFAULT_PLANE_RTL_ALT_M,
+                   help=f"Plane: ALT_HOLD_RTL in m above home, the altitude flown home after "
+                        f"RETURN_TO_LAUNCH (default {DEFAULT_PLANE_RTL_ALT_M:g}; negative keeps the altitude)")
+    t.add_argument("--copter-rtl-alt", type=float, default=DEFAULT_COPTER_RTL_ALT_M,
+                   help=f"Copter: RTL_ALT_M, m above home (default {DEFAULT_COPTER_RTL_ALT_M:g})")
+    t.add_argument("--rtl-climb-min", type=float, default=DEFAULT_RTL_CLIMB_MIN_M,
+                   help=f"Copter: RTL_CLIMB_MIN_M, m (default {DEFAULT_RTL_CLIMB_MIN_M:g})")
+    t.add_argument("--rtl-cone-slope", type=float, default=DEFAULT_RTL_CONE_SLOPE,
+                   help=f"Copter: RTL_CONE_SLOPE (default {DEFAULT_RTL_CONE_SLOPE:g}; below 0.5: no cone)")
     p.add_argument("--pad-km", type=float, default=3.0,
                    help="Terrain margin around the mission, km (default 3). The GCS can be moved anywhere inside it.")
     p.add_argument("--srtm-dir", help="Folder with .hgt/.hgt.zip tiles (default: Mission Planner's srtm cache)")
@@ -845,6 +909,14 @@ def opts_from_args(a):
         "download": a.download_terrain,
         "max_samples": a.max_terrain_samples,
         "allow_missing": a.allow_missing_terrain,
+        "vehicle": a.vehicle,
+        "caution": a.caution,
+        "caution_units": a.caution_units,
+        "loiter_radius": a.loiter_radius,
+        "plane_rtl_alt": a.plane_rtl_alt,
+        "copter_rtl_alt": a.copter_rtl_alt,
+        "rtl_climb_min": a.rtl_climb_min,
+        "rtl_cone_slope": a.rtl_cone_slope,
     }
 
 
@@ -877,6 +949,9 @@ def run_gui(initial):
         "speed": tk.StringVar(value=str(initial["speed"])),
         "speed_units": tk.StringVar(value=initial["speed_units"]),
         "alt_units": tk.StringVar(value=initial["alt_units"]),
+        "vehicle": tk.StringVar(value=initial.get("vehicle") or "auto"),
+        "caution": tk.StringVar(value=str(initial.get("caution", DEFAULT_CAUTION_M))),
+        "caution_units": tk.StringVar(value=initial.get("caution_units", "m")),
         "pad_km": tk.StringVar(value=str(initial["pad_km"])),
         "srtm_dir": tk.StringVar(value=srtm_default),
         "download": tk.BooleanVar(value=bool(initial.get("download"))),
@@ -932,6 +1007,10 @@ def run_gui(initial):
     add_row("Cruise speed", unit_pair(v["speed"], v["speed_units"], list(SPEED_UNITS)))
     add_row("Altitude display", ttk.Combobox(frm, textvariable=v["alt_units"], values=list(ALT_UNITS),
                                              width=6, state="readonly"))
+    add_row("Vehicle", ttk.Combobox(frm, textvariable=v["vehicle"], values=list(VEHICLES), width=8,
+                                    state="readonly"), hint="auto = from the mission's commands")
+    add_row("Terrain caution distance", unit_pair(v["caution"], v["caution_units"], list(ALT_UNITS)),
+            hint="closer to the terrain is marked")
     add_row("Terrain margin (km)", ttk.Entry(frm, textvariable=v["pad_km"], width=10),
             hint="area the GCS can be moved within")
     add_row("Terrain folder", ttk.Entry(frm, textvariable=v["srtm_dir"], width=52),
@@ -978,6 +1057,9 @@ def run_gui(initial):
                 "speed": number("speed", "Cruise speed"),
                 "speed_units": v["speed_units"].get(),
                 "alt_units": v["alt_units"].get(),
+                "vehicle": v["vehicle"].get(),
+                "caution": number("caution", "Terrain caution distance"),
+                "caution_units": v["caution_units"].get(),
                 "pad_km": number("pad_km", "Terrain margin"),
                 "srtm_dir": v["srtm_dir"].get().strip() or None,
                 "download": v["download"].get(),

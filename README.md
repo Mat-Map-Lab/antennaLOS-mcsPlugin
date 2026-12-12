@@ -5,7 +5,7 @@ aircraft along the PLAN mission, in 3D. It runs in a panel inside MCS, uses the 
 open in PLAN (unsaved edits included), and can draw the GCS antenna and the LOS-coloured track on
 MCS's PLAN and DATA maps.
 
-The same program also runs on its own (outside MCS) on an ArduPlane / Mission Planner
+The same program also runs on its own (outside MCS) on an ArduPilot / Mission Planner
 `.waypoints` file. In that case it writes one self-contained `.html` file that works offline in
 any browser. See [Standalone use](#standalone-use).
 
@@ -14,7 +14,7 @@ any browser. See [Standalone use](#standalone-use).
 *`samples/sample_mission.waypoints` with the antenna at home: the track is green where the
 antenna can see the aircraft and red where the hill blocks the line of sight. Item 9 is a DO_JUMP
 back to WP 4 (repeat 1): the loop and the jump leg from WP 8 to WP 4 are drawn once, and the
-mission time counts both passes before WP 10. The magenta ✕ marks show where the track goes below
+mission time counts both passes before WP 10. The terrain check marks where the route goes into
 the terrain.*
 
 ## Installing in MCS
@@ -42,6 +42,11 @@ the terrain.*
 3. **Set it up** in CONFIG > Plugins > Antenna LOS:
    - Antenna height above ground, cruise speed, obstruction criterion, terrain exaggeration,
      units and terrain detail limit (the defaults for each run; most can also be changed in the page).
+   - **Terrain caution distance** (use the same value as MCS's SYSTEM > Settings > Mission planning),
+     **Vehicle**, and the vehicle parameters the terrain check flies by: WP_LOITER_RAD and
+     ALT_HOLD_RTL for a plane, RTL_ALT_M, RTL_CLIMB_MIN_M and RTL_CONE_SLOPE for a copter. MCS
+     doesn't give a plugin the vehicle's parameters, so set them to the aircraft's values; the
+     defaults are the firmware's.
    - **Treat missing terrain as sea level** for missions over open ocean.
    - Tick the **Draw on the maps** permission if you want the antenna and track on MCS's maps.
 
@@ -75,27 +80,70 @@ Inside MCS the page:
 
 ## What the page shows
 
-- Track coloured by LOS status in a 3D terrain view
+- Track coloured by LOS status in a 3D terrain view, flown as the vehicle flies it: loiter
+  circles, a copter's spline curves, and the leg home after RETURN_TO_LAUNCH
+- Terrain check (CFIT), matching MCS's: a banner, marks in the 3D view and a Terrain column in
+  the waypoint table (see [Terrain check](#terrain-check))
 - Obstruction intervals, with time spent behind terrain
 - Clearance-vs-time chart
-- Terrain profile along any GCS-to-aircraft line (click the track, a waypoint or a table row)
+- Terrain profile along any GCS-to-aircraft line (click the track, a waypoint, a terrain mark or
+  a table row)
 - Waypoint table
 
 These can be changed in the page without re-running:
 
 - GCS latitude/longitude and antenna height above ground
 - Cruise speed, and whether to apply the mission's DO_CHANGE_SPEED commands
+- Terrain caution distance
 - Obstruction criterion: geometric LOS, 2.4 GHz / 60% F1, 900 MHz / 30% F1, or custom Fresnel;
   Earth curvature with k-factor
 - Terrain vertical exaggeration, units, LOS line display
-- **Terrain follow enabled**: legs between two terrain-frame waypoints follow the ground contour
-  instead of a straight line (for aircraft with terrain following on)
+- **Terrain follow enabled**: legs to terrain-frame waypoints follow the ground contour instead
+  of a straight line (for aircraft with terrain following on)
+
+## Terrain check
+
+The page checks the mission against the terrain the way MCS does (MCS pull request
+[#124](https://github.com/Mat-Map-Lab/MCS/pull/124)):
+
+- **Marks.** Red where the route goes into the terrain, at the first point of each stretch below
+  it ("first", "then again, 2 of 3"), with how deep it goes. Yellow at the lowest point of a leg
+  or circle that comes within the caution distance (default 30 m, ~100 ft). Click a mark or a
+  banner line to select it.
+- **The route as flown.** Each DO_JUMP loop is checked on its repeat too, so a loiter the jump
+  comes back to is left from the side it is reached from.
+- **Loiter circles** are checked all the way round, at the radius flown. A plane flies
+  WP_LOITER_RAD where the item's radius is 1 m or less, and at every LOITER_TIME.
+  LOITER_TO_ALT is checked at the lower of the altitude it arrives at and its own, and the leg to
+  it at the altitude it starts at. A copter circles only at LOITER_TURNS.
+- **Exit tangent** (a plane's loiter with param4 set): the next leg is checked from where it
+  leaves the circle.
+- **RETURN_TO_LAUNCH:** the leg home is checked. A plane flies to ALT_HOLD_RTL above home, or
+  keeps its altitude when that is negative. A copter first climbs to the highest of RTL_ALT_M and
+  its own altitude plus RTL_CLIMB_MIN_M, capped near home by RTL_CONE_SLOPE, then flies home
+  level. Nothing after the RTL is flown. Rally points aren't in the mission file, so the return is
+  always checked to home.
+- **Copter splines:** a SPLINE_WAYPOINT leg is checked and drawn along the curve ArduCopter flies.
+  A change between terrain and other frames stops the copter (an "i" badge on the waypoint). A
+  plane flies spline waypoints as straight legs.
+- **Not checked:** the first leg from home (the aircraft takes off first), and legs to a takeoff
+  or a LAND. After a takeoff, only going into the terrain is marked. A VTOL_LAND is approached at
+  the altitude it starts at. With **Terrain follow enabled**, legs to terrain-frame waypoints are
+  not checked (they follow the ground). Turns at waypoints aren't checked.
+- A plane's descent of less than 15 m (ArduPlane's default ALT_SLOPE_MIN) is checked at the lower
+  altitude for the whole leg, as ArduPlane flies it.
+
+The vehicle comes from the mission's commands: SPLINE_WAYPOINT means a copter; LOITER_TO_ALT,
+VTOL_TAKEOFF, VTOL_LAND or CONTINUE_AND_CHANGE_ALT mean a plane. With none of these it is
+treated as a plane. Set **Vehicle** to override it.
 
 ## Assumptions
 
-- Straight legs at constant ground speed; no wind, turns, loiter circles or climb-rate limits.
+- Constant ground speed along the route; no wind or climb-rate limits. Each loiter circle is
+  flown once round (LOITER_TURNS turns and LOITER_TIME times aren't added to the mission time).
 - Mission altitudes follow their frame: absolute, relative to home, or above terrain at the
-  waypoint. Every leg is a straight line between waypoints, unless Terrain follow enabled is checked.
+  waypoint. Every leg is a straight line between waypoints (or a copter's spline curve), unless
+  Terrain follow enabled is checked.
 - DO_JUMP loops are drawn once: the loop, the jump leg back to its target, then the items after
   the DO_JUMP. Mission time, time obstructed, longest obstruction and track length count every
   repeat, as ArduPilot flies them (an inner loop repeats again on each pass of an outer loop). The
@@ -103,13 +151,15 @@ These can be changed in the page without re-running:
   marked with how many times they are flown (×N). Repeat 0 never jumps. Repeat -1 (forever) is
   usually a holding pattern that the operator ends by sending the aircraft on, so it counts as one
   repeat.
-- RTL is drawn at the previous waypoint's altitude.
-- SRTM is bare-earth terrain only (~30 m): no buildings or trees.
+- RTL flies home at the vehicle's return altitude (see [Terrain check](#terrain-check)).
+- SRTM terrain is about 30 m resolution. It partly includes buildings and tree canopy; towers and
+  wires aren't in it.
 
 ## Standalone use
 
 **Without Python:** copy `dist\AntennaLOS.exe` to the machine and double-click it. A form asks
-for the mission file, GCS position, antenna height and cruise speed.
+for the mission file, GCS position, antenna height, cruise speed, vehicle and terrain caution
+distance.
 
 **With Python 3.9+** (standard library only, no pip installs):
 
