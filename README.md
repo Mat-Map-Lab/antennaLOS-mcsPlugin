@@ -14,8 +14,9 @@ any browser. See [Standalone use](#standalone-use).
 *`samples/sample_mission.waypoints` with the antenna at home: the track is green where the
 antenna can see the aircraft and red where the hill blocks the line of sight. Item 9 is a DO_JUMP
 back to WP 4 (repeat 1): the loop and the jump leg from WP 8 to WP 4 are drawn once, and the
-mission time counts both passes before WP 10. The terrain check marks where the route goes into
-the terrain.*
+mission time counts both passes before WP 10. Terrain check: the red diamond is where the jump
+leg goes into the hill, and the yellow ones are where legs come within the caution distance
+(30 m) of the terrain.*
 
 ## Installing in MCS
 
